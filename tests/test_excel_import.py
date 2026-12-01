@@ -35,6 +35,7 @@ def _db():
             id INTEGER PRIMARY KEY,
             order_number TEXT,
             artwork_number TEXT,
+            lub_number TEXT,
             order_name TEXT,
             source_path TEXT,
             color_count INTEGER DEFAULT 0,
@@ -60,6 +61,21 @@ def _db():
             order_name TEXT,
             sort_order INTEGER,
             note TEXT
+        );
+        CREATE TABLE production_plans (
+            id INTEGER PRIMARY KEY,
+            machine TEXT NOT NULL,
+            order_number TEXT NOT NULL,
+            artwork_number TEXT,
+            lub_number TEXT,
+            order_name TEXT,
+            status TEXT DEFAULT 'planned',
+            color_job_id INTEGER,
+            sort_order INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE system_settings (
+            key TEXT PRIMARY KEY,
+            value TEXT
         );
         """
     )
@@ -102,7 +118,10 @@ def test_import_plan_links_by_artwork():
     assert report.mode == "plan"
     assert report.plans_created == 1
     assert report.plans_linked == 1
-    item = cur.execute("SELECT * FROM plan_draft_items WHERE draft_id=7").fetchone()
-    assert int(item["color_job_id"]) == 5
-    assert item["machine"] == "D8"
+    plan = cur.execute(
+        "SELECT * FROM production_plans WHERE order_number='1527701'"
+    ).fetchone()
+    assert int(plan["color_job_id"]) == 5
+    assert plan["machine"] == "D8"
+    assert cur.execute("SELECT COUNT(*) FROM plan_draft_items").fetchone()[0] == 0
     conn.close()

@@ -15,6 +15,7 @@ from services.planner.queue_order import (
     reorder_draft_queue,
     reorder_live_queue,
 )
+from services.planner.publish import publish_draft
 
 
 def _db():
@@ -41,14 +42,26 @@ def _db():
         );
         CREATE TABLE plan_drafts (
             id INTEGER PRIMARY KEY,
-            status TEXT
+            status TEXT,
+            published_at TEXT,
+            updated_at TEXT
         );
         CREATE TABLE plan_draft_items (
             id INTEGER PRIMARY KEY,
             draft_id INTEGER NOT NULL,
             machine TEXT NOT NULL,
             order_number TEXT,
+            artwork_number TEXT,
+            lub_number TEXT,
+            order_name TEXT,
+            color_job_id INTEGER,
             sort_order INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE plan_publish_log (
+            id INTEGER PRIMARY KEY,
+            draft_id INTEGER,
+            published_by TEXT,
+            summary TEXT
         );
         """
     )
@@ -148,6 +161,28 @@ def test_insert_live_between_planned():
     conn.close()
 
 
+def test_insert_live_rejects_completed_order_without_duplicate():
+    conn = _db()
+    cur = conn.cursor()
+    cur.execute("UPDATE production_plans SET status='completed' WHERE order_number='A'")
+
+    class R(dict):
+        def __getitem__(self, k):
+            return dict.get(self, k)
+
+    result, err = insert_job_into_live_queue(
+        cur,
+        job_row=R({"id": 99, "order_number": " A "}),
+        machine="D8",
+    )
+
+    assert result is None
+    assert "zakończone" in err
+    cur.execute("SELECT COUNT(*) FROM production_plans WHERE TRIM(order_number)='A'")
+    assert cur.fetchone()[0] == 1
+    conn.close()
+
+
 def test_draft_reorder_and_publish_apply():
     conn = _db()
     cur = conn.cursor()
@@ -174,4 +209,23 @@ def test_draft_reorder_and_publish_apply():
         "SELECT order_number FROM production_plans WHERE machine='D8' AND status='planned' ORDER BY sort_order, id"
     )
     assert [r[0] for r in cur.fetchall()] == ["B", "C", "A"]
+    conn.close()
+
+
+def test_publish_skips_completed_order_without_duplicate():
+    conn = _db()
+    cur = conn.cursor()
+    cur.execute("UPDATE production_plans SET status='completed' WHERE order_number='A'")
+    cur.execute("DELETE FROM plan_draft_items")
+    cur.execute(
+        "INSERT INTO plan_draft_items (draft_id, machine, order_number, sort_order) "
+        "VALUES (1, 'D8', 'A', 0)"
+    )
+
+    report = publish_draft(cur, 1, published_by="tester")
+
+    assert report.added == []
+    assert report.skipped == ["A — zakończone, zachowano w historii"]
+    cur.execute("SELECT COUNT(*) FROM production_plans WHERE TRIM(order_number)='A'")
+    assert cur.fetchone()[0] == 1
     conn.close()

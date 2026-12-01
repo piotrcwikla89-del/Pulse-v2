@@ -377,7 +377,7 @@ def _ocr_color_coverage_separations(
     """Fallback OCR: ``P193`` / ``Varnish`` + najbliższe ``%`` w prawo (gdy kąt siatki zginął)."""
 
     paired: list[ParsedSeparation] = []
-    for line in _lines(words):
+    for line in _lines(words, tolerance=_LINE_TOLERANCE + 2):
         for index, word in enumerate(line):
             raw = word.text.strip().strip(".,:;|")
             name = _normalize_ocr_color_token(raw)
@@ -456,12 +456,17 @@ def _coverage_right_of(
         if word.x0 - anchor.x1 > 220:
             break
     joined = " ".join(word.text.strip() for word in limited)
+    # OCR czasem skleja siatkę z pokryciem w błędną wartość, ale osobno odczytuje procent.
+    for word in limited:
+        for match in re.finditer(r"(\d+(?:[.,]\d+)?)\s*%", word.text):
+            coverage = _coverage_decimal(match.group(1))
+            if coverage is not None and coverage > 0:
+                return coverage, f"{match.group(1)}%", limited
     for pattern in (_SCREEN_SEARCH, _SCREEN_SEARCH_LOOSE):
         match = pattern.search(joined)
         if match:
-            try:
-                coverage = Decimal(match.group("coverage").replace(",", "."))
-            except InvalidOperation:
+            coverage = _coverage_decimal(match.group("coverage"))
+            if coverage is None:
                 continue
             # 0.00% z pustej stacji / sąsiedniej kolumny — szukaj dalej.
             if coverage == 0:
@@ -472,18 +477,14 @@ def _coverage_right_of(
     slash_split = re.search(r"/\s*(\d{1,2})\s+(\d{2})\s*%", joined)
     recover = slash_split or split_pct
     if recover and "/" in joined:
-        try:
-            coverage = Decimal(f"{recover.group(1)}.{recover.group(2)}")
-        except InvalidOperation:
-            coverage = None
-        if coverage is not None and 0 < coverage < 100:
+        coverage = _coverage_decimal(f"{recover.group(1)}.{recover.group(2)}")
+        if coverage is not None and coverage > 0:
             return coverage, f"{recover.group(1)}.{recover.group(2)}%", limited
     # Preferuj niezerowe % najbliżej nazwy (lewa kolumna), nie 0.00% z pustej komórki.
     nonzero = None
     for match in re.finditer(r"(\d+(?:[.,]\d+)?)\s*%", joined):
-        try:
-            coverage = Decimal(match.group(1).replace(",", "."))
-        except InvalidOperation:
+        coverage = _coverage_decimal(match.group(1))
+        if coverage is None:
             continue
         if coverage == 0:
             continue
@@ -493,15 +494,22 @@ def _coverage_right_of(
         return nonzero
     match = re.search(r"(\d+(?:[.,]\d+)?)\s*%", joined)
     if match:
-        try:
-            coverage = Decimal(match.group(1).replace(",", "."))
-        except InvalidOperation:
+        coverage = _coverage_decimal(match.group(1))
+        if coverage is None:
             return None, None, limited
         # Odrzuć placeholder 0.00% gdy to jedyny sygnał i brak lpi obok.
         if coverage == 0 and not re.search(r"133|150|126|120", joined):
             return None, None, limited
         return coverage, f"{match.group(1)}%", limited
     return None, None, limited
+
+
+def _coverage_decimal(value: str) -> Decimal | None:
+    try:
+        coverage = Decimal(value.replace(",", "."))
+    except InvalidOperation:
+        return None
+    return coverage if 0 <= coverage <= 100 else None
 
 
 def _esko_separations(words: tuple[WordBox, ...], numbers: tuple[BadgeNumber, ...]) -> list[ParsedSeparation]:
@@ -1092,11 +1100,15 @@ def _column_then_row(rows: list[ParsedSeparation]) -> list[ParsedSeparation]:
     return ordered
 
 
-def _lines(words: tuple[WordBox, ...] | list[WordBox]) -> list[list[WordBox]]:
+def _lines(
+    words: tuple[WordBox, ...] | list[WordBox],
+    *,
+    tolerance: float = _LINE_TOLERANCE,
+) -> list[list[WordBox]]:
     ordered = sorted(words, key=lambda word: (word.y0, word.x0))
     lines: list[list[WordBox]] = []
     for word in ordered:
-        if not lines or abs(word.y0 - lines[-1][0].y0) > _LINE_TOLERANCE:
+        if not lines or abs(word.y0 - lines[-1][0].y0) > tolerance:
             lines.append([word])
         else:
             lines[-1].append(word)

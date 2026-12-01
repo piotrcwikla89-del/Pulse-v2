@@ -59,16 +59,23 @@ def publish_draft(cur, draft_id: int, *, published_by: str) -> PublishReport:
         cur.execute(
             """
             SELECT id, machine, status FROM production_plans
-            WHERE order_number=?
+            WHERE TRIM(order_number)=?
             ORDER BY id DESC
             """,
             (order_number,),
         )
         existing_rows = cur.fetchall()
+        if any(
+            (r["status"] if hasattr(r, "keys") else r[2]) == "completed"
+            for r in existing_rows
+        ):
+            report.skipped.append(f"{order_number} — zakończone, zachowano w historii")
+            continue
         active = [
             r
             for r in existing_rows
             if (r["status"] if hasattr(r, "keys") else r[2]) in ("planned", "in_progress")
+            or (r["status"] if hasattr(r, "keys") else r[2]) == "import_inactive"
         ]
 
         if any((r["status"] if hasattr(r, "keys") else r[2]) == "in_progress" for r in active):
@@ -79,13 +86,13 @@ def publish_draft(cur, draft_id: int, *, published_by: str) -> PublishReport:
             r
             for r in active
             if (r["machine"] if hasattr(r, "keys") else r[1]) == machine
-            and (r["status"] if hasattr(r, "keys") else r[2]) == "planned"
+            and (r["status"] if hasattr(r, "keys") else r[2]) in ("planned", "import_inactive")
         ]
         other_machine = [
             r
             for r in active
             if (r["machine"] if hasattr(r, "keys") else r[1]) != machine
-            and (r["status"] if hasattr(r, "keys") else r[2]) == "planned"
+            and (r["status"] if hasattr(r, "keys") else r[2]) in ("planned", "import_inactive")
         ]
 
         if other_machine:
@@ -105,7 +112,8 @@ def publish_draft(cur, draft_id: int, *, published_by: str) -> PublishReport:
             cur.execute(
                 """
                 UPDATE production_plans
-                SET artwork_number=COALESCE(?, artwork_number),
+                SET status=CASE WHEN status='import_inactive' THEN 'planned' ELSE status END,
+                    artwork_number=COALESCE(?, artwork_number),
                     lub_number=COALESCE(?, lub_number),
                     order_name=COALESCE(?, order_name),
                     color_job_id=COALESCE(?, color_job_id),

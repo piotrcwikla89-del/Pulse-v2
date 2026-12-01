@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from db_compat import is_postgres
+
 _DIGITS = re.compile(r"\d{5,}")
 _ARTWORK_TOKEN = re.compile(r"(?:PS|ART|AW)?\d{6,}", re.IGNORECASE)
 
@@ -138,12 +140,76 @@ def find_color_job_id(
     return None
 
 
-def link_production_plans(cur) -> dict[str, int]:
-    """Uzupełnia production_plans.color_job_id oraz artwork_number z katalogu PDF."""
+def _ensure_pdf_match_status(cur) -> None:
+    if is_postgres():
+        cur.execute(
+            """
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema='public' AND table_name='production_plans'
+              AND column_name='pdf_match_status'
+            """
+        )
+        if not cur.fetchone():
+            cur.execute(
+                "ALTER TABLE production_plans "
+                "ADD COLUMN pdf_match_status TEXT NOT NULL DEFAULT 'missing'"
+            )
+        return
 
+    cur.execute("PRAGMA table_info(production_plans)")
+    columns = {row[1] for row in cur.fetchall()}
+    if "pdf_match_status" not in columns:
+        cur.execute(
+            "ALTER TABLE production_plans "
+            "ADD COLUMN pdf_match_status TEXT NOT NULL DEFAULT 'missing'"
+        )
+
+
+def _exact_job_ids(cur, column: str, value: str | None) -> list[int]:
+    key = normalize_key(value)
+    if not key:
+        return []
+    cur.execute(
+        f"""
+        SELECT id FROM color_jobs
+        WHERE UPPER(REPLACE(COALESCE({column}, ''), ' ', ''))=?
+        ORDER BY id DESC
+        """,
+        (key,),
+    )
+    return [int(_row_get(row, "id", 0)) for row in cur.fetchall()]
+
+
+def _resolve_plan_color_job(
+    cur,
+    *,
+    artwork_number: str | None,
+    order_number: str | None,
+) -> tuple[int | None, str]:
+    """Uses exact identifiers only; multiple PDFs require a manual decision."""
+
+    if artwork_number:
+        artwork_ids = _exact_job_ids(cur, "artwork_number", artwork_number)
+        if len(artwork_ids) == 1:
+            return artwork_ids[0], "matched"
+        if len(artwork_ids) > 1:
+            return None, "ambiguous"
+
+    order_ids = _exact_job_ids(cur, "order_number", order_number)
+    if len(order_ids) == 1:
+        return order_ids[0], "matched"
+    if len(order_ids) > 1:
+        return None, "ambiguous"
+    return None, "missing"
+
+
+def link_production_plans(cur) -> dict[str, int]:
+    """Łączy plany z jednoznacznym PDF-em po artwork lub numerze zlecenia."""
+
+    _ensure_pdf_match_status(cur)
     cur.execute(
         """
-        SELECT id, order_number, artwork_number, order_name, color_job_id
+        SELECT id, order_number, artwork_number, order_name, color_job_id, pdf_match_status
         FROM production_plans
         WHERE status IN ('planned', 'in_progress')
         """
@@ -155,15 +221,23 @@ def link_production_plans(cur) -> dict[str, int]:
         plan_id = int(_row_get(row, "id", 0))
         onum = _row_get(row, "order_number") or ""
         artwork = _row_get(row, "artwork_number") or ""
-        name = _row_get(row, "order_name") or ""
         existing = _row_get(row, "color_job_id")
-        job_id = find_color_job_id(
+        match_status = _row_get(row, "pdf_match_status") or "missing"
+        job_id, resolved_status = _resolve_plan_color_job(
             cur,
-            order_number=onum,
             artwork_number=artwork,
-            extra_keys=keys_from_text(onum, artwork, name),
+            order_number=onum,
         )
         if not job_id:
+            if existing is not None or match_status != resolved_status:
+                cur.execute(
+                    """
+                    UPDATE production_plans
+                    SET color_job_id=NULL, pdf_match_status=?
+                    WHERE id=?
+                    """,
+                    (resolved_status, plan_id),
+                )
             continue
         cur.execute(
             "SELECT order_number, artwork_number, order_name FROM color_jobs WHERE id=?",
@@ -171,18 +245,17 @@ def link_production_plans(cur) -> dict[str, int]:
         )
         job = cur.fetchone()
         job_art = (_row_get(job, "artwork_number") if job else None) or artwork or None
-        job_name = (_row_get(job, "order_name") if job else None) or name or None
-        if existing and int(existing) == int(job_id) and artwork:
+        if existing and int(existing) == int(job_id) and artwork and match_status == "matched":
             continue
         cur.execute(
             """
             UPDATE production_plans
             SET color_job_id=?,
-                artwork_number=COALESCE(NULLIF(?, ''), artwork_number),
-                order_name=COALESCE(NULLIF(?, ''), order_name)
+                pdf_match_status=?,
+                artwork_number=COALESCE(NULLIF(?, ''), artwork_number)
             WHERE id=?
             """,
-            (job_id, job_art, job_name, plan_id),
+            (job_id, resolved_status, job_art, plan_id),
         )
         if existing and int(existing) == int(job_id):
             refreshed += 1

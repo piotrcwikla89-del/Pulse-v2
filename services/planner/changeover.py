@@ -88,12 +88,11 @@ def changeovers_for_queue(
 def placement_suggestions(
     match_machines: dict[str, list[dict[str, Any]]],
     *,
-    min_coverage: float = 40.0,
+    min_similarity: float = 40.0,
 ) -> list[dict[str, Any]]:
-    """Sugestia umiejscowienia na podstawie istniejących wyników color-match.
+    """Rankuje najbliższy kolorystycznie wzór na każdej maszynie.
 
-    Nie zmienia kolejności — tylko informacja: najlepsza pozycja per maszyna
-    (najwyższe pokrycie względem pracy już w kolejce).
+    Wynik Jaccarda jest symetryczny; sugestie nie zmieniają kolejności kolejek.
     """
 
     hints: list[dict[str, Any]] = []
@@ -103,26 +102,31 @@ def placement_suggestions(
             match = entry.get("match")
             if not match or match.get("same_job"):
                 continue
-            cov = float(match.get("coverage_percent") or 0)
-            if cov < min_coverage:
+            similarity = float(match.get("similarity_percent") or 0)
+            if similarity < min_similarity:
                 continue
+            coverage = float(match.get("coverage_percent") or 0)
             pos = int(entry.get("position") or 0) + 1
             cand = {
                 "machine": machine,
                 "position": pos,
                 "plan_id": entry.get("plan_id"),
                 "order_number": entry.get("order_number") or "",
-                "coverage_percent": cov,
-                "label": match.get("label") or f"{cov}%",
-                "message": (
-                    f"{machine} — podobna praca na pozycji {pos} kolejki. "
-                    f"Podobieństwo: {int(round(cov))}%."
-                ),
+                "order_name": entry.get("order_name") or "",
+                "shared": list(match.get("shared") or []),
+                "shared_count": int(match.get("shared_count") or 0),
+                "selected_count": int(match.get("selected_count") or 0),
+                "other_count": int(match.get("other_count") or 0),
+                "coverage_percent": coverage,
+                "similarity_percent": similarity,
+                "similarity_band": match.get("similarity_band") or "low",
+                "label": match.get("label") or f"{coverage}%",
+                "similarity_label": match.get("similarity_label") or f"{int(round(similarity))}%",
             }
-            if best is None or cov > best["coverage_percent"]:
+            if best is None or similarity > best["similarity_percent"]:
                 best = cand
         if best:
             hints.append(best)
 
-    hints.sort(key=lambda h: -h["coverage_percent"])
+    hints.sort(key=lambda h: (-h["similarity_percent"], h["machine"]))
     return hints

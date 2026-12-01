@@ -3,9 +3,11 @@ Router: panel admina — zarządzanie użytkownikami, import danych, ustawienia 
 """
 import csv
 import io
+import os
+import tempfile
 
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from starlette.requests import Request
 
 from db_compat import INTEGRITY_ERRORS
@@ -30,13 +32,33 @@ from services.planner.settings import get_planner_setting, set_planner_setting
 router = APIRouter(prefix="/admin")
 
 
+def _wants_json(request: Request) -> bool:
+    accept = (request.headers.get("accept") or "").lower()
+    return "application/json" in accept or request.headers.get("X-Requested-With") == "XMLHttpRequest"
+
+
+def _pdf_scan_payload(cur, summary) -> dict:
+    counts = ingest_status_counts(cur)
+    return {
+        "ok": True,
+        "message": summary.as_text(),
+        "scanned": summary.scanned,
+        "new_pending": summary.new_pending,
+        "unchanged": summary.unchanged,
+        "processed": summary.processed,
+        "failed": summary.failed + summary.errors,
+        "pending": counts.get("pending", 0),
+        "done": counts.get("done", 0),
+        "error": counts.get("error", 0),
+    }
+
+
 @router.get("")
 def admin_panel(
     request: Request,
     admin=Depends(require_admin),
     error: str = Query(None),
     success: str = Query(None),
-    pdf_continue: str = Query(None),
     conn=Depends(get_db),
 ):
     cur = conn.cursor()
@@ -86,7 +108,6 @@ def admin_panel(
         "lub_status": lub_import_status(cur),
         "pdf_ingest": ingest_status_counts(cur),
         "pdf_errors": pdf_errors,
-        "pdf_continue": str(pdf_continue or "") in ("1", "true", "yes"),
     }
     if error:
         context["error"] = error
@@ -315,34 +336,48 @@ def admin_planner_scan(
     cur = conn.cursor()
     folder = normalize_folder_path(folder)
     if not folder:
+        if _wants_json(request):
+            return JSONResponse({"ok": False, "error": "Podaj folder PDF"}, status_code=400)
         return RedirectResponse("/admin?error=Podaj+folder+PDF", status_code=303)
     try:
         if save_as_root in ("1", "on", "true"):
             set_planner_setting(cur, "planner_pdf_root", folder)
             conn.commit()
         # Rejestracja + krótka partia OCR na webie (ten sam dysk co pliki).
-        summary = scan_pdf_folder(cur, folder, process=True, limit=3, requeue_weak=True)
+        summary = scan_pdf_folder(cur, folder, process=False, requeue_weak=True)
         conn.commit()
     except Exception as exc:  # noqa: BLE001
         try:
             conn.rollback()
         except Exception:  # noqa: BLE001
             pass
+        if _wants_json(request):
+            return JSONResponse({"ok": False, "error": f"Skan PDF nieudany: {str(exc)[:200]}"}, status_code=500)
         return RedirectResponse(
             f"/admin?error={quote('Skan PDF nieudany: ' + str(exc)[:200])}",
             status_code=303,
         )
 
     if summary.missing_root:
+        if _wants_json(request):
+            return JSONResponse({"ok": False, "error": summary.as_text()}, status_code=400)
         return RedirectResponse(f"/admin?error={quote(summary.as_text())}", status_code=303)
     pending = pending_ingest_count(cur)
     msg = summary.as_text()
     if pending:
-        msg += f" · zostało {pending} PDF — dociąganie partiami"
+        msg += f" · w kolejce pozostało {pending} PDF"
+        if _wants_json(request):
+            payload = _pdf_scan_payload(cur, summary)
+            payload["message"] = msg
+            return JSONResponse(payload)
         return RedirectResponse(
-            f"/admin?success={quote('Skan PDF: ' + msg)}&pdf_continue=1",
+            f"/admin?success={quote('Skan PDF: ' + msg)}",
             status_code=303,
         )
+    if _wants_json(request):
+        payload = _pdf_scan_payload(cur, summary)
+        payload["message"] = msg
+        return JSONResponse(payload)
     return RedirectResponse(f"/admin?success={quote('Skan PDF: ' + msg)}", status_code=303)
 
 
@@ -382,7 +417,7 @@ def admin_planner_process_batch(
                 "error": counts.get("error", 0),
             }
         try:
-            result = process_ingest_queue(cur, limit=2, max_seconds=25.0)
+            result = process_ingest_queue(cur, limit=4, max_seconds=40.0)
             backfill_all_artworks(cur)
             link_report = link_production_plans(cur)
             counts = ingest_status_counts(cur)
@@ -442,33 +477,64 @@ async def admin_upload_pdfs(
                 continue
             safe = Path(name).name
             target = staging / safe
-            content = await upload.read()
-            if not content:
+            first_chunk = await upload.read(1024 * 1024)
+            if not first_chunk:
                 continue
-            target.write_bytes(content)
+            temporary_path = None
+            try:
+                with tempfile.NamedTemporaryFile(
+                    mode="wb",
+                    dir=staging,
+                    prefix=".pulse-upload-",
+                    suffix=".tmp",
+                    delete=False,
+                ) as output:
+                    temporary_path = Path(output.name)
+                    output.write(first_chunk)
+                    while chunk := await upload.read(1024 * 1024):
+                        output.write(chunk)
+                os.replace(temporary_path, target)
+                temporary_path = None
+            finally:
+                if temporary_path is not None:
+                    temporary_path.unlink(missing_ok=True)
             saved += 1
         if saved == 0:
+            if _wants_json(request):
+                return JSONResponse({"ok": False, "error": "Nie wgrano plików PDF"}, status_code=400)
             return RedirectResponse("/admin?error=Nie+wgrano+plik%C3%B3w+PDF", status_code=303)
 
         cur = conn.cursor()
         set_planner_setting(cur, "planner_pdf_root", str(staging))
         # OCR na webie — ten sam dysk co upload (jak wcześniej, gdy importy działały).
-        summary = scan_pdf_folder(cur, str(staging), process=True, limit=3, requeue_weak=False)
+        summary = scan_pdf_folder(cur, str(staging), process=False, requeue_weak=False)
         conn.commit()
         pending = pending_ingest_count(cur)
         msg = f"Wgrano {saved} PDF. {summary.as_text()}"
         if pending:
-            msg += f" · zostało {pending} — dociąganie partiami"
+            msg += f" · w kolejce pozostało {pending} PDF"
+            if _wants_json(request):
+                payload = _pdf_scan_payload(cur, summary)
+                payload["message"] = msg
+                payload["uploaded"] = saved
+                return JSONResponse(payload)
             return RedirectResponse(
-                f"/admin?success={quote(msg)}&pdf_continue=1",
+                f"/admin?success={quote(msg)}",
                 status_code=303,
             )
+        if _wants_json(request):
+            payload = _pdf_scan_payload(cur, summary)
+            payload["message"] = msg
+            payload["uploaded"] = saved
+            return JSONResponse(payload)
         return RedirectResponse(f"/admin?success={quote(msg)}", status_code=303)
     except Exception as exc:  # noqa: BLE001
         try:
             conn.rollback()
         except Exception:  # noqa: BLE001
             pass
+        if _wants_json(request):
+            return JSONResponse({"ok": False, "error": f"Upload PDF nieudany: {str(exc)[:220]}"}, status_code=500)
         return RedirectResponse(
             f"/admin?error={quote('Upload PDF nieudany: ' + str(exc)[:220])}",
             status_code=303,
@@ -487,9 +553,11 @@ def import_plany(
         reader = csv.DictReader(io.StringIO(content))
         cur = conn.cursor()
         count = 0
+        skipped = 0
+        seen_orders = set()
         for row in reader:
             machine = (row.get("machine") or row.get("maszyna") or "").upper()
-            order_number = row.get("order_number") or row.get("numer_zlecenia")
+            order_number = (row.get("order_number") or row.get("numer_zlecenia") or "").strip()
             artwork_number = row.get("artwork_number") or row.get("numer_artwork")
             lub_number = row.get("lub_number") or row.get("numer_lub")
             order_name = row.get("order_name") or row.get("nazwa_zlecenia")
@@ -499,10 +567,21 @@ def import_plany(
             planned_date = row.get("planned_date") or row.get("data_planowana")
             if machine not in PRODUCTION_MACHINES or not order_number:
                 continue
+            if order_number in seen_orders:
+                skipped += 1
+                continue
             try:
                 meters_val = int(meters)
                 pieces_val = int(pieces)
             except ValueError:
+                continue
+            seen_orders.add(order_number)
+            cur.execute(
+                "SELECT 1 FROM production_plans WHERE TRIM(order_number)=? LIMIT 1",
+                (order_number,),
+            )
+            if cur.fetchone():
+                skipped += 1
                 continue
             cur.execute(
                 """INSERT INTO production_plans (machine, order_number, artwork_number, lub_number, order_name, laminate, meters, pieces, planned_date, status, assortment_prep_status)
@@ -511,7 +590,10 @@ def import_plany(
             )
             count += 1
         conn.commit()
-        return RedirectResponse(f"/admin?success=Zaimportowano+{count}+planów", status_code=303)
+        return RedirectResponse(
+            f"/admin?success=Zaimportowano+{count}+planów;+pominięto+{skipped}+duplikatów",
+            status_code=303,
+        )
     except Exception as e:
         return RedirectResponse(f"/admin?error=Błąd+importu+planów:+{str(e)}", status_code=303)
 

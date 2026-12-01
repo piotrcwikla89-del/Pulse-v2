@@ -1,8 +1,4 @@
-"""Color Matching — mostek do porównań informacyjnych (bez rankingu).
-
-Zachowane API `suggest_similar` jest świadomie puste pod względem rankingu:
-używaj `match_selected_against_queues` z `color_match`.
-"""
+"""Color Matching — propozycje podobnych wzorów z aktywnych kolejek."""
 
 from __future__ import annotations
 
@@ -19,14 +15,18 @@ def suggest_similar(
     limit: int = 15,
     min_score: float = 0.0,
 ) -> list[dict]:
-    """DEPRECATED: nie sortuje ani nie rekomenduje.
+    """Zwraca najlepszy kolorystycznie wzór na każdej maszynie."""
 
-    Zwraca pustą listę — ranking podobieństw został usunięty.
-    Wyniki dopasowania są w `match_selected_against_queues` i UI kolejek.
-    """
-
-    _ = (cur, color_job_id, limit, min_score)
-    return []
+    payload = match_selected_against_queues(cur, color_job_id)
+    if not payload.get("ok"):
+        return []
+    suggestions = payload.get("placement_hints") or []
+    filtered = [
+        item
+        for item in suggestions
+        if float(item.get("similarity_percent") or 0) >= float(min_score)
+    ]
+    return filtered[: max(0, int(limit))]
 
 
 __all__ = [

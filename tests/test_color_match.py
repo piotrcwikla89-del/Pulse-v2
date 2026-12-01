@@ -26,6 +26,7 @@ def test_coverage_is_shared_over_selected_not_jaccard():
     assert result["shared_count"] == 5
     assert result["selected_count"] == 8
     assert result["coverage_percent"] == 62.5
+    assert result["similarity_percent"] == 55.6
     assert result["label"] == "5/8 — 62%"
     # Jaccard byłby 5/9 ≈ 55.6% — upewniamy się, że to nie Jaccard
     assert result["coverage_percent"] != round(5 / 9 * 100, 1)
@@ -216,8 +217,28 @@ def test_results_bound_to_correct_plan_ids():
     conn.close()
 
 
-def test_suggest_similar_no_longer_ranks():
+def test_suggest_similar_ranks_symmetrical_matches_by_machine():
     conn = _setup_db()
     cur = conn.cursor()
-    assert suggest_similar(cur, 1, limit=10) == []
+    cur.execute(
+        "INSERT INTO color_jobs (id, order_number, order_name, color_count) VALUES (8, 'Q-SIM', 'Similar', 3)"
+    )
+    for i, name in enumerate(["Cyan", "Magenta", "Yellow"]):
+        cur.execute(
+            "INSERT INTO color_separations (color_job_id, color_name, sort_order) VALUES (8, ?, ?)",
+            (name, i),
+        )
+    cur.execute(
+        """
+        INSERT INTO production_plans
+            (id, machine, order_number, order_name, status, color_job_id)
+        VALUES (22, 'D8', 'Q-SIM', 'Similar', 'planned', 8)
+        """
+    )
+
+    suggestions = suggest_similar(cur, 1, limit=10)
+    d8 = next(item for item in suggestions if item["machine"] == "D8")
+    assert d8["order_number"] == "Q-SIM"
+    assert d8["similarity_percent"] == 75.0
+    assert d8["shared"] == ["Cyan", "Magenta", "Yellow"]
     conn.close()

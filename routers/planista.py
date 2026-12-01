@@ -293,24 +293,8 @@ def planista_panel(
     draft_id = _ensure_open_draft(cur, user["username"])
     conn.commit()
 
-    excluded_ids = _pool_excluded_job_ids(cur, draft_id)
-    loaded = _load_jobs(cur, q=q)
-    # Render: pliki miniaturek znikają z dysku — odtwórz z PDF albo wyczyść martwy URL.
-    try:
-        from services.planner.thumb_serve import heal_jobs_thumbnails
-
-        heal_jobs_thumbnails(cur, loaded, limit=80)
-        conn.commit()
-        loaded = _load_jobs(cur, q=q)
-    except Exception:  # noqa: BLE001
-        pass
-    jobs = [
-        j
-        for j in loaded
-        if int(_row_get(j, "id", 0)) not in excluded_ids
-    ]
-    job_ids = [int(_row_get(j, "id", 0)) for j in jobs]
-    colors = _job_colors_map(cur, job_ids)
+    jobs = []
+    colors = {}
     queues_raw = _load_machine_queues(cur)
     queues = _serialize_queues_enriched(cur, queues_raw)
     changeovers = {m: changeovers_for_queue(queues.get(m) or []) for m in PRODUCTION_MACHINES}
@@ -321,7 +305,9 @@ def planista_panel(
     cache: dict = {}
     for m in PRODUCTION_MACHINES:
         for item in draft_items.get(m) or []:
-            cjid, cols, thumb, count = _job_meta_for_plan(cur, item, cache)
+            cjid, cols, thumb, count, _color_details, _pdf_available = _job_meta_for_plan(
+                cur, item, cache
+            )
             draft_enriched[m].append({
                 "id": int(_row_get(item, "id", 0)),
                 "machine": m,
@@ -433,7 +419,7 @@ async def planista_import_excel(
     file: UploadFile = File(...),
     replace_planned: str = Form(""),
 ):
-    """Import Excel: plan produkcyjny ERP, katalog farb ORDER_COLORS lub prosty draft."""
+    """Import Excel: plan produkcyjny ERP, katalog farb ORDER_COLORS lub prosty plan."""
 
     name = (file.filename or "").lower()
     if not (name.endswith(".xlsx") or name.endswith(".xlsm")):
@@ -443,17 +429,15 @@ async def planista_import_excel(
         )
     content = await file.read()
     cur = conn.cursor()
-    draft_id = _ensure_open_draft(cur, user["username"])
     try:
         report = import_excel_bytes(
             cur,
             content,
-            draft_id=draft_id,
             filename=file.filename or "",
             imported_by=user["username"],
             replace_planned=str(replace_planned).lower() in ("1", "true", "on", "yes"),
         )
-        if report.mode in ("colors", "production_plan"):
+        if report.mode == "colors":
             link_production_plans(cur)
         conn.commit()
     except Exception as exc:  # noqa: BLE001
@@ -846,14 +830,18 @@ async def planista_pool_restore(
     )
 
 
-def _job_meta_for_plan(cur, plan_row, cache: dict) -> tuple[int | None, list[str], str, int]:
-    """Zwraca color_job_id, colors, thumbnail, color_count dla pozycji kolejki."""
+def _job_meta_for_plan(
+    cur, plan_row, cache: dict
+) -> tuple[int | None, list[str], str, int, list[dict], bool]:
+    """Zwraca katalog kolorów, miniaturę i dostępność PDF dla pozycji kolejki."""
 
     from services.planner.color_match import _resolve_plan_colors
 
     cjid, colors = _resolve_plan_colors(cur, plan_row, cache)
     thumb = ""
     count = len(unique_color_map(colors))
+    color_details: list[dict] = []
+    pdf_available = False
     if cjid:
         cur.execute(
             "SELECT thumbnail_path, color_count, source_path, source_hash FROM color_jobs WHERE id=?",
@@ -865,25 +853,60 @@ def _job_meta_for_plan(cur, plan_row, cache: dict) -> tuple[int | None, list[str
             stored = int(_row_get(jrow, "color_count", 1) or 0)
             if not count and stored:
                 count = stored
-            # Nie lecz miniatur w widoku planu — to blokowało całe HTTP po imporcie.
-    return cjid, colors, thumb, count
+            source_path = _row_get(jrow, "source_path", 2) or ""
+            pdf_available = bool(source_path and Path(str(source_path)).is_file())
+        cur.execute(
+            """
+            SELECT station_no, color_name, color_code, coverage
+            FROM color_separations
+            WHERE color_job_id=?
+            ORDER BY sort_order, id
+            """,
+            (int(cjid),),
+        )
+        for color in cur.fetchall():
+            color_details.append(
+                {
+                    "station_no": _row_get(color, "station_no", 0),
+                    "color_name": _row_get(color, "color_name", 1) or "",
+                    "color_code": _row_get(color, "color_code", 2) or "",
+                    "coverage": _row_get(color, "coverage", 3),
+                }
+            )
+    return cjid, colors, thumb, count, color_details, pdf_available
 
 
-def _serialize_live_plan(row, *, colors=None, thumbnail_path="", color_count=0, color_job_id=None) -> dict:
+def _serialize_live_plan(
+    row,
+    *,
+    colors=None,
+    thumbnail_path="",
+    color_count=0,
+    color_job_id=None,
+    color_details=None,
+    pdf_available=False,
+) -> dict:
     from services.planner.plan_excel import parse_plan_fields
 
     cj = color_job_id if color_job_id is not None else _row_get(row, "color_job_id")
     cols = list(colors or [])
     excel_fields = parse_plan_fields(_row_get(row, "import_meta"))
+    plan_id = int(_row_get(row, "id", 0))
+    machine = (_row_get(row, "machine") or "").upper()
     return {
-        "id": int(_row_get(row, "id", 0)),
-        "plan_id": int(_row_get(row, "id", 0)),
-        "machine": (_row_get(row, "machine") or "").upper(),
+        "id": plan_id,
+        "plan_id": plan_id,
+        "machine": machine,
         "order_number": _row_get(row, "order_number") or "",
         "order_name": _row_get(row, "order_name") or "",
         "lub_number": _row_get(row, "lub_number") or "",
         "artwork_number": _row_get(row, "artwork_number") or "",
         "status": _row_get(row, "status") or "",
+        "pdf_match_status": (
+            "matched"
+            if cj is not None
+            else (_row_get(row, "pdf_match_status") or "missing")
+        ),
         "sort_order": int(_row_get(row, "sort_order") or 0),
         "color_job_id": cj,
         "farby_prep_status": _row_get(row, "farby_prep_status") or "pending",
@@ -892,13 +915,29 @@ def _serialize_live_plan(row, *, colors=None, thumbnail_path="", color_count=0, 
         "colors": cols,
         "color_count": int(color_count or len(unique_color_map(cols))),
         "thumbnail_path": thumbnail_path or "",
+        "color_details": list(color_details or []),
+        "pdf_available": bool(pdf_available),
+        "pdf_url": (
+            f"/maszyna/{machine.lower()}/job/{plan_id}/pdf"
+            if pdf_available and machine
+            else ""
+        ),
         "excel_fields": excel_fields,
         "excel_map": {str(f.get("label")): f.get("value") for f in excel_fields},
         "material_number": _row_get(row, "material_number") or "",
         "material_status": _row_get(row, "material_status") or "",
+        "material_desc_alt": _row_get(row, "material_desc_alt") or "",
+        "laminate": _row_get(row, "laminate") or "",
+        "foil": _row_get(row, "foil") or "",
+        "web": _row_get(row, "web") or "",
         "priority_text": _row_get(row, "priority_text") or "",
         "meters": _row_get(row, "meters"),
         "pieces": _row_get(row, "pieces"),
+        "slit_width": _row_get(row, "slit_width") or "",
+        "raw_web_used": _row_get(row, "raw_web_used") or "",
+        "impressions": _row_get(row, "impressions") or "",
+        "wbpr_qty": _row_get(row, "wbpr_qty") or "",
+        "parent_number": _row_get(row, "parent_number") or "",
         "planned_date": _row_get(row, "planned_date") or "",
         "setup_start": _row_get(row, "setup_start") or "",
         "typ": _row_get(row, "typ") or "",
@@ -912,7 +951,9 @@ def _serialize_queues_enriched(cur, queues: dict[str, list]) -> dict[str, list]:
     for machine, rows in queues.items():
         items = []
         for row in rows:
-            cjid, colors, thumb, count = _job_meta_for_plan(cur, row, cache)
+            cjid, colors, thumb, count, color_details, pdf_available = _job_meta_for_plan(
+                cur, row, cache
+            )
             items.append(
                 _serialize_live_plan(
                     row,
@@ -920,6 +961,8 @@ def _serialize_queues_enriched(cur, queues: dict[str, list]) -> dict[str, list]:
                     thumbnail_path=thumb,
                     color_count=count,
                     color_job_id=cjid,
+                    color_details=color_details,
+                    pdf_available=pdf_available,
                 )
             )
         out[machine] = items
@@ -1020,7 +1063,7 @@ def planista_api_live_queues(
     user=Depends(require_planista_or_above),
     conn=Depends(get_db),
 ):
-    """Aktualny stan kolejek D6/D8/D10 + przezbrojenia sąsiadów."""
+    """Aktualne kolejki wzbogacone o PDF/LUB oraz przezbrojenia sąsiadów."""
 
     cur = conn.cursor()
     queues = _serialize_queues_enriched(cur, _load_machine_queues(cur))
@@ -1040,16 +1083,24 @@ def _resolve_color_job_id_for_match(cur, *, job_id=None, plan_id=None, draft_ite
     if job_id:
         return int(job_id), None
     if plan_id:
-        cur.execute("SELECT color_job_id, order_number FROM production_plans WHERE id=?", (int(plan_id),))
+        cur.execute(
+            "SELECT color_job_id, order_number, pdf_match_status FROM production_plans WHERE id=?",
+            (int(plan_id),),
+        )
         row = cur.fetchone()
         if not row:
             return None, "Brak pozycji w kolejce live"
         cj = _row_get(row, "color_job_id", 0)
         if cj is not None:
             return int(cj), None
+        match_status = _row_get(row, "pdf_match_status", 2) or "missing"
+        if match_status == "ambiguous":
+            return None, "Niejednoznaczne dopasowanie PDF — wybierz właściwy artwork w katalogu."
         onum = (_row_get(row, "order_number", 1) or "").strip()
         if not onum:
             return None, "Brak powiązania z katalogiem kolorów"
+        if match_status == "missing":
+            return None, "Brak jednoznacznego PDF powiązanego z tą pozycją."
         cur.execute(
             "SELECT id FROM color_jobs WHERE order_number=? ORDER BY id DESC LIMIT 1",
             (onum,),
@@ -1091,7 +1142,7 @@ def planista_api_color_match(
     user=Depends(require_planista_or_above),
     conn=Depends(get_db),
 ):
-    """Porównanie wybranej pracy (pula / live / draft) z kolejkami — bez sortowania."""
+    """Porównuje kolory pracy z kolejkami i zwraca posortowane sugestie podobieństwa."""
 
     cur = conn.cursor()
     resolved_id, err = _resolve_color_job_id_for_match(
@@ -1099,9 +1150,7 @@ def planista_api_color_match(
     )
     if err:
         return JSONResponse({"ok": False, "error": err}, status_code=404)
-    draft_id = _ensure_open_draft(cur, user["username"])
-    conn.commit()
-    payload = match_selected_against_queues(cur, int(resolved_id), draft_id=draft_id)
+    payload = match_selected_against_queues(cur, int(resolved_id))
     if not payload.get("ok"):
         return JSONResponse(payload, status_code=404)
     payload["source"] = {
@@ -1120,7 +1169,7 @@ def planista_api_similar(
     user=Depends(require_planista_or_above),
     conn=Depends(get_db),
 ):
-    """Alias kompatybilności → color-match (bez rankingu / Jaccarda)."""
+    """Alias kompatybilności do Color Matcher i sugestii Jaccarda."""
 
     return planista_api_color_match(
         job_id=job_id,

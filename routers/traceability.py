@@ -149,6 +149,19 @@ def _find_matching_plans(cur, query_norm: str) -> list[dict]:
     return sorted(found.values(), key=lambda p: int(p.get("id") or 0), reverse=True)
 
 
+def _recent_plans(cur, limit: int = 20) -> list[dict]:
+    cur.execute(
+        """
+        SELECT id, order_number, artwork_number, order_name
+        FROM production_plans
+        ORDER BY id DESC
+        LIMIT ?
+        """,
+        (limit,),
+    )
+    return [_as_dict(row, cur) for row in cur.fetchall()]
+
+
 def _related_plans(cur, plan: dict, exclude_ids: set[int] | None = None) -> dict:
     """Historyczne zlecenia pod tym samym LUB i/lub artwork."""
     exclude_ids = exclude_ids or set()
@@ -558,6 +571,7 @@ def _build_traceability_context(cur, query: str, plan_id: int | None = None) -> 
         "keys": keys,
         "plans": plans_view,
         "plans_count": len(plans_view),
+        "recent_plans": _recent_plans(cur) if not query_norm else [],
         "plan": selected_view,
         "related_by_lub": related["by_lub"],
         "related_by_artwork": related["by_artwork"],

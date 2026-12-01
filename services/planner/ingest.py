@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from db_compat import is_postgres
 from services.planner.fs_browse import normalize_folder_path
 from services.planner.settings import get_planner_setting, set_planner_setting
 
@@ -125,6 +126,7 @@ def scan_pdf_folder(
         summary.new_pending += requeue_weak_ingests(cur)
 
     root_path = Path(folder)
+    store_blobs = is_postgres()
     for path in sorted(root_path.rglob("*.pdf")):
         if not path.is_file():
             continue
@@ -146,12 +148,13 @@ def scan_pdf_folder(
                 (file_path, path.name, mtime, size, _now_iso()),
             )
             # Blob w DB — OCR worker na Render nie widzi dysku web.
-            try:
-                from services.planner.pdf_blobs import store_ingest_blob
+            if store_blobs:
+                try:
+                    from services.planner.pdf_blobs import store_ingest_blob
 
-                store_ingest_blob(cur, file_path=file_path, content=path.read_bytes())
-            except Exception:  # noqa: BLE001
-                pass
+                    store_ingest_blob(cur, file_path=file_path, content=path.read_bytes())
+                except Exception:  # noqa: BLE001
+                    pass
             summary.new_pending += 1
             # Krótka transakcja na plik — mniej deadlocki z OCR workerem.
             _commit(cur)
@@ -170,12 +173,13 @@ def scan_pdf_folder(
                 """,
                 (mtime, size, _now_iso(), row_id),
             )
-            try:
-                from services.planner.pdf_blobs import store_ingest_blob_by_id
+            if store_blobs:
+                try:
+                    from services.planner.pdf_blobs import store_ingest_blob_by_id
 
-                store_ingest_blob_by_id(cur, int(row_id), path.read_bytes())
-            except Exception:  # noqa: BLE001
-                pass
+                    store_ingest_blob_by_id(cur, int(row_id), path.read_bytes())
+                except Exception:  # noqa: BLE001
+                    pass
             summary.new_pending += 1
             _commit(cur)
         else:

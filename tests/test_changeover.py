@@ -39,18 +39,18 @@ def test_changeovers_for_queue_order():
     assert cos[1]["shared_count"] == 1
 
 
-def test_placement_suggestions_picks_best_per_machine():
+def test_placement_suggestions_picks_best_similarity_per_machine():
     machines = {
         "D6": [
-            {"position": 0, "plan_id": 1, "order_number": "X", "match": {"coverage_percent": 25, "label": "1/4 — 25%"}},
-            {"position": 2, "plan_id": 3, "order_number": "Y", "match": {"coverage_percent": 80, "label": "4/5 — 80%"}},
+            {"position": 0, "plan_id": 1, "order_number": "X", "match": {"coverage_percent": 25, "similarity_percent": 20}},
+            {"position": 2, "plan_id": 3, "order_number": "Y", "match": {"coverage_percent": 80, "similarity_percent": 60}},
         ],
         "D8": [
-            {"position": 1, "plan_id": 5, "order_number": "Z", "match": {"coverage_percent": 55, "label": "2/4 — 55%"}},
+            {"position": 1, "plan_id": 5, "order_number": "Z", "match": {"coverage_percent": 55, "similarity_percent": 50}},
         ],
     }
-    hints = placement_suggestions(machines, min_coverage=40)
+    hints = placement_suggestions(machines, min_similarity=40)
     assert len(hints) == 2
     assert hints[0]["machine"] == "D6"
     assert hints[0]["position"] == 3
-    assert "80%" in hints[0]["message"]
+    assert hints[0]["similarity_percent"] == 60

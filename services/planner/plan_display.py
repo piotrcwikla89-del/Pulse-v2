@@ -48,7 +48,9 @@ def operator_cells(plan: Any) -> list[dict[str, str]]:
     excel = excel_map_from_plan(plan)
     cells: list[dict[str, str]] = []
     for col in OPERATOR_PLAN_COLUMNS:
-        value = excel.get(col["excel"])
+        value = _row_get(plan, col["field"]) if col["field"] in ("order_number", "artwork_number") else None
+        if value in (None, ""):
+            value = excel.get(col["excel"])
         if value in (None, ""):
             value = _row_get(plan, col["field"])
         cells.append(

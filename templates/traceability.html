@@ -89,6 +89,40 @@
         </div>
     </div>
 
+    {% if not context.query and context.recent_plans %}
+    <div class="card shadow-sm mb-4">
+        <div class="card-header bg-primary text-white">
+            <h5 class="mb-0"><i class="fas fa-clock-rotate-left"></i> Ostatnie prace</h5>
+        </div>
+        <div class="card-body p-0">
+            <div class="table-responsive">
+                <table class="table table-sm table-hover mb-0 align-middle">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Numer zlecenia</th>
+                            <th>Artwork</th>
+                            <th>Nazwa</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for p in context.recent_plans %}
+                        <tr>
+                            <td>
+                                <a href="/traceability?query={{ p.order_number|urlencode }}&plan_id={{ p.id }}">
+                                    {{ p.order_number or '—' }}
+                                </a>
+                            </td>
+                            <td>{{ p.artwork_number or '—' }}</td>
+                            <td>{{ p.order_name or '—' }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+    {% endif %}
+
     {% if context.query and not context.plans %}
     <div class="alert alert-secondary">Brak danych dla podanego zapytania.</div>
     {% elif context.plans %}

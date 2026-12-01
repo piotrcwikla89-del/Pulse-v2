@@ -104,9 +104,10 @@ def health():
     thumbs = planner_thumbs_dir()
     tesseract_ok = False
     try:
-        import shutil
+        from pdf_extractor_core.models.config import EngineConfig
+        from pdf_extractor_core.ocr.tesseract_engine import resolve_tesseract
 
-        tesseract_ok = shutil.which("tesseract") is not None
+        tesseract_ok = resolve_tesseract(EngineConfig()) is not None
     except Exception:  # noqa: BLE001
         tesseract_ok = False
     return {

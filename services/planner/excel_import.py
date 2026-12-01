@@ -54,7 +54,7 @@ class ExcelImportReport:
     production_summary: str = ""
 
     def as_text(self) -> str:
-        if self.mode == "production_plan" and self.production_summary:
+        if self.production_summary:
             return self.production_summary
         if self.mode == "colors":
             return (
@@ -205,7 +205,9 @@ def import_excel_bytes(
 
     wb = load_workbook(BytesIO(content), read_only=True, data_only=True)
     try:
-        candidates: list[tuple[int, int, str, dict[str, int], list[tuple[Any, ...]], str]] = []
+        candidates: list[
+            tuple[int, int, str, dict[str, int], list[tuple[Any, ...]], str, list[Any]]
+        ] = []
         for sheet_name in wb.sheetnames:
             ws = wb[sheet_name]
             rows_iter = ws.iter_rows(values_only=True)
@@ -225,7 +227,15 @@ def import_excel_bytes(
             # Preferuj arkusz kolorów przy remisie kolumn — bogatsze dane katalogowe
             mode_boost = 10 if mode == "colors" else 0
             candidates.append(
-                (len(mapping) + mode_boost, len(data_rows), mode, mapping, data_rows, sheet_name)
+                (
+                    len(mapping) + mode_boost,
+                    len(data_rows),
+                    mode,
+                    mapping,
+                    data_rows,
+                    sheet_name,
+                    list(headers or ()),
+                )
             )
         if not candidates:
             report = ExcelImportReport()
@@ -235,11 +245,13 @@ def import_excel_bytes(
                 "(Order Number + Color Name) albo prosty plan Order/Artwork/Machine."
             )
             return report
-        candidates.sort(reverse=True)
-        _cov, _n, mode, mapping, data_rows, sheet_name = candidates[0]
+        candidates.sort(key=lambda item: (item[0], item[1], item[2] == "colors"), reverse=True)
+        _cov, _n, mode, mapping, data_rows, sheet_name, headers = candidates[0]
         if mode == "colors":
             return _import_colors(cur, mapping, data_rows, sheet_name)
-        return _import_plan(cur, mapping, data_rows, sheet_name, draft_id=draft_id)
+        return _import_plan(
+            cur, headers, mapping, data_rows, sheet_name, draft_id=draft_id
+        )
     finally:
         wb.close()
 
@@ -350,84 +362,28 @@ def _import_colors(cur, mapping: dict[str, int], rows: list[tuple[Any, ...]], sh
 
 def _import_plan(
     cur,
+    headers: list[Any],
     mapping: dict[str, int],
     rows: list[tuple[Any, ...]],
     sheet: str,
     *,
     draft_id: int | None,
 ) -> ExcelImportReport:
-    from helpers import PRODUCTION_MACHINES
+    from services.planner.plan_excel import import_simple_plan_rows
 
-    report = ExcelImportReport(mode="plan", sheet=sheet)
-    if not draft_id:
-        report.errors.append("Brak otwartego draftu do zapisu planu z Excel.")
-        return report
-
-    # Domyślna maszyna gdy brak kolumny — D8 jako najczęściej używana; użytkownik może poprawić DnD
-    default_machine = "D8"
-    sort_counters = {m: 0 for m in PRODUCTION_MACHINES}
-
-    cur.execute(
-        "SELECT COALESCE(MAX(sort_order), -1) AS m, machine FROM plan_draft_items WHERE draft_id=? GROUP BY machine",
-        (int(draft_id),),
+    imported = import_simple_plan_rows(
+        cur,
+        headers,
+        rows,
+        mapping,
+        sheet_name=sheet,
     )
-    for row in cur.fetchall():
-        machine = (row["machine"] if hasattr(row, "keys") else row[1] or "").upper()
-        if machine in sort_counters:
-            sort_counters[machine] = int((row["m"] if hasattr(row, "keys") else row[0]) or -1) + 1
-
-    for row in rows:
-        report.rows_read += 1
-        order = _cell(row, mapping.get("order"))
-        artwork = _cell(row, mapping.get("artwork"))
-        name = _cell(row, mapping.get("name"))
-        machine = _normalize_machine(_cell(row, mapping.get("machine"))) or default_machine
-        if machine not in PRODUCTION_MACHINES:
-            # P1/P2 — na razie pomijamy w drafcie drukarni
-            report.skipped += 1
-            continue
-        if not order and not artwork:
-            report.skipped += 1
-            continue
-
-        job_id = find_color_job_id(
-            cur,
-            order_number=order or None,
-            artwork_number=artwork or None,
-            extra_keys=keys_from_text(order, artwork, name),
-        )
-        if job_id:
-            cur.execute(
-                "SELECT order_number, artwork_number, order_name FROM color_jobs WHERE id=?",
-                (job_id,),
-            )
-            job = cur.fetchone()
-            if job:
-                order = order or (job["order_number"] if hasattr(job, "keys") else job[0]) or order
-                artwork = artwork or (job["artwork_number"] if hasattr(job, "keys") else job[1]) or artwork
-                name = name or (job["order_name"] if hasattr(job, "keys") else job[2]) or name
-            report.plans_linked += 1
-        else:
-            report.plans_unlinked += 1
-
-        sort_order = sort_counters.get(machine, 0)
-        sort_counters[machine] = sort_order + 1
-        cur.execute(
-            """
-            INSERT INTO plan_draft_items
-                (draft_id, machine, color_job_id, order_number, artwork_number, order_name, sort_order, note)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                int(draft_id),
-                machine,
-                job_id,
-                order or artwork,
-                artwork or None,
-                name or None,
-                sort_order,
-                "excel-import",
-            ),
-        )
-        report.plans_created += 1
+    report = ExcelImportReport(mode="plan", sheet=sheet)
+    report.rows_read = imported.rows_read
+    report.plans_created = imported.created + imported.updated
+    report.plans_linked = imported.linked_pdf
+    report.plans_unlinked = imported.unlinked_pdf
+    report.skipped = imported.skipped
+    report.errors = list(imported.errors)
+    report.production_summary = imported.as_text()
     return report

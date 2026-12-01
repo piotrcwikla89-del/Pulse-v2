@@ -21,6 +21,9 @@
             --pulse-amber: #9a6700;
             --pulse-amber-bg: #fff6e0;
             --pulse-danger: #b42318;
+            --machine-d6: #1d4f7a;
+            --machine-d8: #8a5a12;
+            --machine-d10: #1f5a3a;
         }
         body { background: var(--pulse-bg); color: var(--pulse-text); }
         .pulse-shell { min-height: 100vh; display: flex; flex-direction: column; }
@@ -42,11 +45,11 @@
 
         /* DRUKARNIA: pula+matcher u góry, pełny arkusz planu na dole */
         .druk-split {
-            display: grid; grid-template-rows: minmax(200px, 0.72fr) minmax(320px, 1.28fr);
+            display: grid; grid-template-rows: minmax(160px, 0.38fr) minmax(320px, 1.62fr);
             gap: .75rem; flex: 1; min-height: 0;
         }
         .druk-top {
-            display: grid; grid-template-columns: minmax(280px, 1.05fr) minmax(300px, 1fr);
+            display: grid; grid-template-columns: minmax(0, 1fr);
             gap: .75rem; min-height: 0;
         }
         .druk-bottom { min-height: 0; display: flex; flex-direction: column; gap: .55rem; }
@@ -78,37 +81,50 @@
         }
         .plan-sheet tbody tr:hover { background: #f3f8fd; }
         .plan-sheet tbody tr.in-progress { background: #eef8f1; }
-        .plan-sheet tbody tr[data-machine="D6"] td.col-machine { color:#1d4f7a; }
-        .plan-sheet tbody tr[data-machine="D8"] td.col-machine { color:#6b4a16; }
-        .plan-sheet tbody tr[data-machine="D10"] td.col-machine { color:#1f5a3a; }
+        .plan-sheet tbody tr[data-machine="D6"] td.col-machine { color:var(--machine-d6); }
+        .plan-sheet tbody tr[data-machine="D8"] td.col-machine { color:var(--machine-d8); }
+        .plan-sheet tbody tr[data-machine="D10"] td.col-machine { color:var(--machine-d10); }
+        .plan-sheet .pattern-cell { min-width: 15rem; max-width: 17rem; white-space: normal; }
+        .pattern-summary { display:flex; align-items:center; gap:.45rem; min-width:0; }
+        .pattern-thumb, .pattern-thumb-empty {
+            display:block; width:2rem; height:2.6rem; object-fit:contain; flex:0 0 auto;
+            background:#eef3f8; border-radius:4px;
+        }
+        .pattern-thumb { cursor: zoom-in; }
+        .pattern-thumb-empty { display:flex; align-items:center; justify-content:center; color:#8aa0b5; font-size:.65rem; }
+        .pattern-meta { min-width:0; }
+        .pattern-status { display:inline-block; border-radius:4px; padding:.04rem .28rem; font-size:.62rem; font-weight:700; }
+        .pattern-status.matched { color:var(--pulse-green); background:var(--pulse-green-bg); }
+        .pattern-status.missing { color:#6a7c8f; background:#eef2f7; }
+        .pattern-status.ambiguous { color:var(--pulse-amber); background:var(--pulse-amber-bg); }
+        .lub-number { color:#5b3b82; font-weight:700; font-size:.64rem; }
+        .lub-duplicate-badge { display:none; color:#5b3b82; background:#f2eafb; border-radius:4px; padding:.04rem .25rem; font-size:.6rem; font-weight:700; }
+        .q-row.lub-duplicate td.col-machine { box-shadow: inset 3px 0 0 #8b5fbf; }
         .plan-sheet .sticky-l0, .plan-sheet .sticky-l1, .plan-sheet .sticky-l2 {
             position: sticky; background: inherit; z-index: 2;
         }
         .plan-sheet thead .sticky-l0, .plan-sheet thead .sticky-l1, .plan-sheet thead .sticky-l2,
-        .plan-sheet thead .sticky-r0, .plan-sheet thead .sticky-r1, .plan-sheet thead .sticky-r2 {
+        .plan-sheet thead .sticky-r1, .plan-sheet thead .sticky-r2 {
             z-index: 6; background: #12304a;
         }
         .plan-sheet .sticky-l0 { left: 0; min-width: 1.6rem; max-width: 1.6rem; }
         .plan-sheet .sticky-l1 { left: 1.6rem; min-width: 2rem; max-width: 2rem; text-align:center; }
         .plan-sheet .sticky-l2 { left: 3.6rem; min-width: 3.2rem; max-width: 3.2rem; font-weight: 700; }
-        .plan-sheet .sticky-r2, .plan-sheet .sticky-r1, .plan-sheet .sticky-r0 {
+        .plan-sheet .sticky-r2, .plan-sheet .sticky-r1 {
             position: sticky; background: #fff; z-index: 2;
         }
         .plan-sheet tbody tr:hover .sticky-r2,
         .plan-sheet tbody tr:hover .sticky-r1,
-        .plan-sheet tbody tr:hover .sticky-r0,
         .plan-sheet tbody tr:hover .sticky-l0,
         .plan-sheet tbody tr:hover .sticky-l1,
         .plan-sheet tbody tr:hover .sticky-l2 { background: #f3f8fd; }
         .plan-sheet tbody tr.in-progress .sticky-r2,
         .plan-sheet tbody tr.in-progress .sticky-r1,
-        .plan-sheet tbody tr.in-progress .sticky-r0,
         .plan-sheet tbody tr.in-progress .sticky-l0,
         .plan-sheet tbody tr.in-progress .sticky-l1,
         .plan-sheet tbody tr.in-progress .sticky-l2 { background: #eef8f1; }
-        .plan-sheet .sticky-r2 { right: 5.8rem; min-width: 3.2rem; text-align:center; }
-        .plan-sheet .sticky-r1 { right: 2.6rem; min-width: 3.2rem; text-align:center; }
-        .plan-sheet .sticky-r0 { right: 0; min-width: 2.6rem; text-align:center; }
+        .plan-sheet .sticky-r2 { right: 3.2rem; min-width: 3.2rem; text-align:center; }
+        .plan-sheet .sticky-r1 { right: 0; min-width: 3.2rem; text-align:center; }
         .plan-sheet .drag-handle { cursor: grab; color:#8aa0b5; user-select:none; }
         .plan-sheet tr.plan-hidden { display: none; }
         .plan-co-row td {
@@ -124,6 +140,7 @@
             background: var(--pulse-surface); border: 1px solid var(--pulse-border);
             border-radius: 12px; display:flex; flex-direction:column; min-height: 0; overflow: hidden;
         }
+        .panel[hidden] { display:none !important; }
         .panel-h {
             padding: .55rem .75rem; border-bottom: 1px solid var(--pulse-border);
             display:flex; justify-content:space-between; align-items:center; gap:.5rem; flex-wrap:wrap;
@@ -209,6 +226,21 @@
             background: #f8fbff; font-size: .82rem;
         }
         .hint-box strong { color: var(--pulse-navy); }
+        .similarity-suggestion {
+            border:1px solid var(--pulse-border); border-left:4px solid var(--pulse-border);
+            border-radius:6px; padding:.35rem .45rem; margin:.3rem 0; background:#fff;
+        }
+        .similarity-suggestion[data-machine="D6"] { border-left-color:var(--machine-d6); }
+        .similarity-suggestion[data-machine="D8"] { border-left-color:var(--machine-d8); }
+        .similarity-suggestion[data-machine="D10"] { border-left-color:var(--machine-d10); }
+        .similarity-machine { font-weight:700; }
+        .similarity-suggestion[data-machine="D6"] .similarity-machine { color:var(--machine-d6); }
+        .similarity-suggestion[data-machine="D8"] .similarity-machine { color:var(--machine-d8); }
+        .similarity-suggestion[data-machine="D10"] .similarity-machine { color:var(--machine-d10); }
+        .q-row.match-suggested td.col-machine { font-weight:800; }
+        .q-row.match-suggested[data-machine="D6"] td.col-machine { box-shadow: inset 3px 0 0 var(--machine-d6); }
+        .q-row.match-suggested[data-machine="D8"] td.col-machine { box-shadow: inset 3px 0 0 var(--machine-d8); }
+        .q-row.match-suggested[data-machine="D10"] td.col-machine { box-shadow: inset 3px 0 0 var(--machine-d10); }
         .match-legend { display:flex; gap:.35rem; flex-wrap:wrap; font-size:.7rem; color: var(--pulse-muted); }
 
         /* Machine tracks — compact (tylko karty DIV, NIE wiersze tabeli planu) */
@@ -312,6 +344,127 @@
             display:grid; grid-template-columns: 1fr 1fr; gap: .75rem; flex:1; min-height:0;
         }
         @media (max-width: 900px) { .winding-grid { grid-template-columns: 1fr; } }
+
+        /* Print planner workspace */
+        .druk-split[hidden] { display:none !important; }
+        .operator-workspace {
+            flex:1; min-height:0; display:grid;
+            grid-template-rows:minmax(260px, .82fr) minmax(240px, 1.18fr); gap:.75rem;
+        }
+        .operator-preview {
+            display:grid; grid-template-columns:minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1fr);
+            gap:.75rem; min-height:0;
+        }
+        .operator-preview .panel { min-width:0; }
+        .operator-preview .panel-h { padding:.65rem .8rem; }
+        .operator-preview .panel-h h2 { font-size:.94rem; }
+        .pdf-frame-wrap { position:relative; flex:1; min-height:0; background:#edf2f7; }
+        .pdf-frame-wrap iframe { border:0; width:100%; height:100%; min-height:190px; background:#fff; }
+        .pdf-empty {
+            position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+            padding:1rem; color:var(--pulse-muted); text-align:center;
+        }
+        .pdf-empty[hidden], .operator-queue-estimate[hidden] { display:none !important; }
+        .operator-info-body { padding:.8rem; overflow:auto; min-height:0; }
+        .operator-order-title { color:var(--pulse-navy); font-size:1.04rem; font-weight:700; margin:0 0 .2rem; }
+        .operator-order-subtitle { color:var(--pulse-muted); font-size:.8rem; min-height:1.1rem; }
+        .operator-facts {
+            display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.45rem .65rem;
+            margin:.8rem 0 0;
+        }
+        .operator-fact { min-width:0; border-bottom:1px solid #edf1f5; padding-bottom:.35rem; }
+        .operator-fact dt {
+            color:var(--pulse-muted); font-size:.66rem; font-weight:600; text-transform:uppercase;
+            letter-spacing:.03em; margin:0;
+        }
+        .operator-fact dd {
+            color:var(--pulse-text); font-size:.82rem; font-weight:600; margin:.1rem 0 0;
+            overflow-wrap:anywhere;
+        }
+        .operator-extra-fields { margin-top:.7rem; font-size:.76rem; }
+        .operator-extra-fields summary { color:var(--pulse-blue); cursor:pointer; font-weight:600; }
+        .operator-extra-grid { display:grid; grid-template-columns:1fr 1fr; gap:.3rem .6rem; margin-top:.55rem; }
+        .operator-extra-grid div { overflow-wrap:anywhere; }
+        .operator-extra-grid strong { display:block; color:var(--pulse-muted); font-size:.64rem; font-weight:600; }
+        .operator-colors { display:flex; flex-direction:column; gap:.35rem; }
+        .operator-color {
+            display:grid; grid-template-columns:18px minmax(0,1fr) auto; gap:.45rem; align-items:center;
+            border-bottom:1px solid #edf1f5; padding:.25rem 0; font-size:.75rem;
+        }
+        .operator-color-swatch {
+            width:15px; height:15px; border:1px solid #aeb9c4; border-radius:3px; background:#e9edf2;
+        }
+        .operator-color-swatch.unknown { background:repeating-linear-gradient(135deg,#fff 0 3px,#dfe5eb 3px 6px); }
+        .operator-color-name { min-width:0; overflow-wrap:anywhere; }
+        .operator-color-code { color:#526579; font-size:.68rem; white-space:nowrap; }
+        .operator-hints { overflow:auto; max-height:190px; }
+        .operator-hints .similarity-suggestion { cursor:pointer; }
+        .operator-hints .similarity-suggestion:hover { background:#f6f9fc; }
+        .operator-match-status { font-size:.7rem; color:var(--pulse-muted); margin-top:.5rem; }
+        .operator-queues {
+            display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.75rem; min-height:0;
+        }
+        .operator-machine { --machine-accent:#315b7d; border-top:3px solid var(--machine-accent); }
+        .operator-machine[data-machine-index="1"] { --machine-accent:#94702c; }
+        .operator-machine[data-machine-index="2"] { --machine-accent:#397456; }
+        .operator-machine .panel-h { padding:.55rem .7rem; }
+        .operator-machine-title { color:var(--machine-accent); font-size:.94rem; font-weight:700; margin:0; }
+        .operator-machine-meta { display:flex; align-items:center; gap:.45rem; color:var(--pulse-muted); font-size:.72rem; }
+        .operator-count {
+            display:inline-flex; min-width:1.6rem; justify-content:center; border-radius:999px;
+            background:#edf2f7; color:var(--pulse-navy); padding:.08rem .4rem; font-weight:700;
+        }
+        .operator-queue-scroll { overflow:auto; min-height:0; padding:.5rem; }
+        .operator-queue-list { display:flex; flex-direction:column; gap:.4rem; min-height:24px; }
+        .operator-job-card {
+            display:grid; grid-template-columns:24px 56px minmax(0,1fr); gap:.5rem; align-items:center;
+            border:1px solid var(--pulse-border); border-left:3px solid var(--machine-accent);
+            border-radius:8px; padding:.42rem; background:#fff; cursor:pointer; text-align:left;
+            color:var(--pulse-text); font:inherit; width:100%;
+        }
+        .operator-job-card:hover { background:#f7faff; border-color:#b9c9d8; }
+        .operator-job-card.selected { outline:2px solid var(--machine-accent); outline-offset:-2px; background:#f3f7fb; }
+        .operator-job-card.in-progress { background:#fff8e6; }
+        .operator-job-card.dragging { opacity:.55; }
+        .operator-job-card .q-thumb, .operator-job-card .q-thumb-empty {
+            width:54px; height:68px; object-fit:contain; border-radius:4px; background:#eef3f8;
+        }
+        .operator-job-copy { display:block; min-width:0; }
+        .operator-job-number { display:flex; gap:.28rem; align-items:baseline; flex-wrap:wrap; line-height:1.25; }
+        .operator-job-number strong { font-size:.82rem; }
+        .operator-job-number span { font-size:.63rem; color:var(--pulse-muted); }
+        .operator-job-artwork, .operator-job-material { display:block; }
+        .operator-job-artwork { color:var(--pulse-muted); font-size:.7rem; margin-top:.14rem; }
+        .operator-job-material { color:var(--pulse-text); font-size:.7rem; margin-top:.12rem; overflow-wrap:anywhere; }
+        .operator-job-colors { display:flex; flex-wrap:wrap; gap:.2rem; margin-top:.25rem; }
+        .operator-job-colors .color-chip { margin:0; }
+        .operator-job-status { display:inline-block; margin-top:.25rem; border-radius:4px; padding:.06rem .3rem; font-size:.62rem; font-weight:700; background:#eef2f7; }
+        .operator-job-status.in-progress { background:var(--pulse-amber-bg); color:var(--pulse-amber); }
+        .operator-empty { padding:.8rem .35rem; color:var(--pulse-muted); font-size:.78rem; text-align:center; }
+        .operator-empty[hidden] { display:none !important; }
+        .operator-machine.is-expanded .operator-queue-scroll { overflow:visible; }
+        .operator-machine.is-expanded .operator-queue-list { overflow:visible; }
+        @media (max-width: 1100px) {
+            .tab-panel { height:auto; min-height:calc(100vh - 78px); }
+            .operator-workspace { grid-template-rows:auto auto; }
+            .operator-preview { grid-template-columns:repeat(2,minmax(0,1fr)); }
+            .operator-preview .pdf-card { grid-column:1 / -1; min-height:330px; }
+            .operator-queues { display:flex; overflow-x:auto; scroll-snap-type:x mandatory; padding-bottom:.25rem; }
+            .operator-machine { flex:0 0 min(82vw,420px); min-height:320px; scroll-snap-align:start; }
+            .operator-queue-scroll { max-height:480px; }
+        }
+        @media (max-width: 680px) {
+            .pulse-body { padding:.5rem; }
+            .ingest-slim { align-items:flex-start; }
+            .operator-preview { grid-template-columns:minmax(0,1fr); }
+            .operator-preview .pdf-card { grid-column:auto; min-height:290px; }
+            .operator-preview .info-card, .operator-preview .color-card { min-height:260px; }
+            .operator-facts, .operator-extra-grid { grid-template-columns:minmax(0,1fr); }
+            .operator-machine { flex-basis:86vw; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .operator-job-card, .operator-hints .similarity-suggestion { transition:none; }
+        }
     </style>
 </head>
 <body>
@@ -352,21 +505,146 @@
                       data-ingest-msg="Importuję plan Excel…"
                       title="Jedyny import planisty: Excel ERP. PDF i skan katalogu — tylko w panelu admina.">
                     <input type="file" name="file" class="form-control form-control-sm" accept=".xlsx,.xlsm,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" style="max-width:220px" required>
-                    <label class="small text-nowrap mb-0 opacity-75" title="Usuwa tylko status planned przed importem">
-                        <input type="checkbox" name="replace_planned" value="1" class="form-check-input me-1"> Zastąp planned
-                    </label>
                     <button class="btn btn-sm btn-primary" type="submit" title="Import planu Excel"><i class="fas fa-file-excel"></i> Import Excel</button>
                 </form>
-                <span class="opacity-75">Pula PDF: {{ jobs|length }} · powiązania z bazą kolorów / LUB</span>
+                <span class="opacity-75">Excel jest listą planu · PDF i LUB wzbogacają pozycje</span>
                 {% if settings.planner_last_scan_summary %}
                 <span class="text-muted text-truncate" style="max-width:280px" title="{{ settings.planner_last_scan_summary }}">{{ settings.planner_last_scan_summary }}</span>
                 {% endif %}
             </div>
 
-            <div class="druk-split">
+            <div class="operator-workspace">
+                <div class="operator-preview">
+                    <section class="panel pdf-card" aria-labelledby="selectedPdfHeading">
+                        <div class="panel-h">
+                            <div>
+                                <h2 id="selectedPdfHeading"><i class="fas fa-file-pdf me-1"></i> Podgląd PDF</h2>
+                                <div class="small text-muted" id="selectedPdfMeta">Wybierz zlecenie z kolejki</div>
+                            </div>
+                            <div class="d-flex gap-1">
+                                <button type="button" class="btn btn-outline-secondary btn-sm" id="selectedPdfFit" disabled>Dopasuj</button>
+                                <a class="btn btn-outline-primary btn-sm d-none" id="selectedPdfOpen" target="_blank" rel="noopener">Pełny podgląd</a>
+                            </div>
+                        </div>
+                        <div class="pdf-frame-wrap">
+                            <div class="pdf-empty" id="selectedPdfEmpty">Wybierz pracę, aby wyświetlić powiązany wielostronicowy PDF.</div>
+                            <iframe id="selectedPdfFrame" title="Podgląd PDF wybranego zlecenia" hidden></iframe>
+                        </div>
+                    </section>
+
+                    <section class="panel info-card" aria-labelledby="selectedInfoHeading">
+                        <div class="panel-h">
+                            <h2 id="selectedInfoHeading"><i class="fas fa-clipboard-list me-1"></i> Informacje o zleceniu</h2>
+                            <span class="operator-job-status" id="selectedStatus" hidden></span>
+                        </div>
+                        <div class="operator-info-body">
+                            <h3 class="operator-order-title" id="selectedOrderTitle">Wybierz pozycję z kolejki</h3>
+                            <div class="operator-order-subtitle" id="selectedOrderSubtitle">Dane i podgląd aktualizują się po kliknięciu pracy.</div>
+                            <dl class="operator-facts" id="selectedOrderFacts"></dl>
+                            <details class="operator-extra-fields" id="selectedExcelDetails" hidden>
+                                <summary id="selectedExcelSummary">Pozostałe dane z Excela</summary>
+                                <div class="operator-extra-grid" id="selectedExcelFields"></div>
+                            </details>
+                        </div>
+                    </section>
+
+                    <section class="panel color-card" aria-labelledby="operatorMatcherHeading">
+                        <div class="panel-h">
+                            <div>
+                                <h2 id="operatorMatcherHeading"><i class="fas fa-palette me-1"></i> Color Matcher</h2>
+                                <div class="match-legend mt-1">
+                                    <span class="match-badge band-high">≥70%</span>
+                                    <span class="match-badge band-mid">40–69%</span>
+                                    <span class="match-badge band-low">&lt;40%</span>
+                                    <span>podobieństwo kolorów</span>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="panel-b">
+                            <div class="small fw-semibold mb-1" id="operatorColorCount">Kolory wybranej pracy</div>
+                            <div class="operator-colors" id="operatorColors">
+                                <span class="matcher-empty">Wybierz pracę, aby zobaczyć wykaz kolorów.</span>
+                            </div>
+                            <div class="small fw-semibold mt-3 mb-1">Podobne prace w kolejkach</div>
+                            <div class="operator-hints" id="operatorPlacementHints">
+                                <span class="text-muted small">Brak wybranej pracy.</span>
+                            </div>
+                            <div class="operator-match-status" id="operatorMatchStatus" aria-live="polite"></div>
+                        </div>
+                    </section>
+                </div>
+
+                <div class="operator-queues" id="operatorQueues" aria-label="Kolejki maszyn drukarskich">
+                    {% for m in machines %}
+                    {% set rows = queues.get(m, []) %}
+                    <section class="panel operator-machine" data-machine="{{ m }}" data-machine-index="{{ loop.index0 }}">
+                        <div class="panel-h">
+                            <div>
+                                <h2 class="operator-machine-title">{{ m }}</h2>
+                                <div class="operator-machine-meta">
+                                    <span class="operator-count" data-queue-count>{{ rows|length }}</span>
+                                    <span>pozycji</span>
+                                    <span class="operator-queue-estimate" data-queue-estimate hidden></span>
+                                </div>
+                            </div>
+                            <button type="button" class="btn btn-outline-secondary btn-sm" data-toggle-queue aria-expanded="false">
+                                Pełna kolejka
+                            </button>
+                        </div>
+                        <div class="panel-b operator-queue-scroll">
+                            <div class="operator-queue-list live-queue-list track" data-machine="{{ m }}" data-scope="live" id="operator-live-{{ m }}">
+                                {% for row in rows %}
+                                <div class="q-row operator-job-card {% if row.status == 'in_progress' %}in-progress{% endif %}"
+                                     tabindex="0" role="button"
+                                     aria-label="Zlecenie {{ row.order_number }}, artwork {{ row.artwork_number or 'brak' }}, maszyna {{ m }}"
+                                     data-plan-id="{{ row.id }}" data-machine="{{ m }}"
+                                     data-status="{{ row.status }}"
+                                     data-color-job-id="{{ row.color_job_id or '' }}"
+                                     data-order-number="{{ row.order_number or '' }}"
+                                     data-lub="{{ row.lub_number or '' }}"
+                                     data-pdf-match-status="{{ row.pdf_match_status or '' }}"
+                                     data-colors='{{ (row.colors or [])|tojson }}'
+                                     data-plan-json='{{ row|tojson }}'
+                                     {% if row.status != 'in_progress' %}draggable="true"{% endif %}>
+                                    <span class="q-pos">{{ loop.index }}</span>
+                                    {% if row.thumbnail_path %}
+                                    <img class="q-thumb" src="{{ row.thumbnail_path }}" alt="Miniatura artwork {{ row.artwork_number or row.order_number }}">
+                                    {% else %}
+                                    <span class="q-thumb-empty"><i class="fas fa-file-pdf"></i></span>
+                                    {% endif %}
+                                    <span class="operator-job-copy">
+                                        <span class="operator-job-number"><span>Zlecenie</span><strong>{{ row.order_number or '—' }}</strong></span>
+                                        <span class="operator-job-artwork">Artwork: {{ row.artwork_number or '—' }}</span>
+                                        <span class="operator-job-material">Materiał: {{ row.material_number or row.material_desc_alt or row.laminate or '—' }}</span>
+                                        <span class="operator-job-colors">
+                                            {% for color in (row.colors or [])[:3] %}
+                                            <span class="color-chip">{{ color }}</span>
+                                            {% else %}
+                                            <span class="color-chip">Brak kolorów</span>
+                                            {% endfor %}
+                                            {% if (row.colors or [])|length > 3 %}
+                                            <span class="color-chip">+{{ (row.colors or [])|length - 3 }}</span>
+                                            {% endif %}
+                                        </span>
+                                        {% if row.status == 'in_progress' %}
+                                        <span class="operator-job-status in-progress">W toku</span>
+                                        {% endif %}
+                                    </span>
+                                </div>
+                                {% else %}
+                                <div class="operator-empty">Brak aktywnych zleceń</div>
+                                {% endfor %}
+                            </div>
+                        </div>
+                    </section>
+                    {% endfor %}
+                </div>
+            </div>
+
+            <div class="druk-split" hidden aria-hidden="true">
                 <div class="druk-top">
                     <!-- PULA -->
-                    <div class="panel">
+                    <div class="panel" hidden aria-hidden="true">
                         <div class="panel-h">
                             <h2>Pula prac <span class="text-muted fw-normal" id="poolCount">({{ jobs|length }})</span></h2>
                             <form method="get" action="/planista" class="d-flex gap-1">
@@ -429,15 +707,16 @@
                             <div>
                                 <h2><i class="fas fa-palette me-1"></i> Color Matcher</h2>
                                 <div class="match-legend mt-1">
-                                    <span class="match-badge band-high">≥70%</span> wysokie
-                                    <span class="match-badge band-mid">40–69%</span> średnie
-                                    <span class="match-badge band-low">&lt;40%</span> niskie
+                                    Pokrycie wybranej pracy:
+                                    <span class="match-badge band-high">≥70%</span>
+                                    <span class="match-badge band-mid">40–69%</span>
+                                    <span class="match-badge band-low">&lt;40%</span>
                                 </div>
                             </div>
                         </div>
                         <div class="panel-b">
                             <div id="assistantEmpty" class="matcher-empty">
-                                Kliknij pracę w puli lub kolejce, aby uruchomić Color Matcher.
+                                Kliknij pozycję planu, aby porównać jej wzór z kolejkami maszyn.
                                 Podgląd PDF powiększysz przyciskiem ⤢ (lub dwuklikiem).
                             </div>
                             <div id="assistantBody" style="display:none;">
@@ -449,8 +728,9 @@
                                 <div class="mt-2" id="anchorColors"></div>
                                 <div class="mt-2" id="anchorAssign"></div>
                                 <div class="hint-box mt-3">
-                                    <div class="small text-muted mb-1">Sugestia umiejscowienia</div>
-                                    <div id="placementHints"><span class="text-muted">Brak wystarczających danych.</span></div>
+                                    <div class="small text-muted mb-1">Podobne wzory między maszynami</div>
+                                    <div class="small text-muted">Wynik symetryczny: wspólne kolory / wszystkie unikalne kolory (Jaccard).</div>
+                                    <div id="placementHints"><span class="text-muted">Kliknij pozycję planu, aby porównać wzory.</span></div>
                                 </div>
                                 <div class="small text-muted mt-2" id="matchStatus"></div>
                             </div>
@@ -496,18 +776,18 @@
                                             <th class="sticky-l0" title="Przeciągnij"></th>
                                             <th class="sticky-l1">#</th>
                                             <th class="sticky-l2">Masz.</th>
+                                            <th>PDF / kolory / LUB</th>
                                             {% for col in plan_columns %}
                                             <th title="{{ col }}">{{ col }}</th>
                                             {% endfor %}
                                             <th class="sticky-r2">Kol.</th>
                                             <th class="sticky-r1">Prep</th>
-                                            <th class="sticky-r0"></th>
                                         </tr>
                                     </thead>
                                     {% for m in machines %}
                                     {% set rows = queues.get(m, []) %}
                                     {% set cos = changeovers.get(m, []) %}
-                                    <tbody class="live-queue-list track" data-machine="{{ m }}" data-scope="live" id="live-{{ m }}">
+                                    <tbody class="legacy-live-queue-list track" data-machine="{{ m }}" data-scope="live" id="live-{{ m }}">
                                         {% if rows %}
                                         {% for row in rows %}
                                         <tr class="q-row {% if row.status == 'in_progress' %}in-progress{% endif %}"
@@ -516,11 +796,46 @@
                                             data-status="{{ row.status }}"
                                             data-color-job-id="{{ row.color_job_id or '' }}"
                                             data-order-number="{{ row.order_number or '' }}"
+                                            data-lub="{{ row.lub_number or '' }}"
+                                            data-pdf-match-status="{{ row.pdf_match_status or '' }}"
                                             data-colors='{{ (row.colors or [])|tojson }}'
                                             {% if row.status != 'in_progress' %}draggable="true"{% endif %}>
                                             <td class="sticky-l0"><span class="drag-handle" title="Przeciągnij">⠿</span></td>
                                             <td class="sticky-l1">{{ loop.index }}</td>
                                             <td class="sticky-l2 col-machine">{{ m }}</td>
+                                            <td class="pattern-cell">
+                                                <div class="pattern-summary">
+                                                    {% if row.thumbnail_path %}
+                                                    <img class="pattern-thumb" src="{{ row.thumbnail_path }}" alt="Miniatura {{ row.order_number }}" data-lightbox="{{ row.thumbnail_path }}">
+                                                    {% else %}
+                                                    <span class="pattern-thumb-empty">PDF</span>
+                                                    {% endif %}
+                                                    <div class="pattern-meta">
+                                                        {% if row.pdf_match_status == 'matched' %}
+                                                        <span class="pattern-status matched">PDF dopasowany</span>
+                                                        {% elif row.pdf_match_status == 'ambiguous' %}
+                                                        <span class="pattern-status ambiguous">Niejednoznaczny PDF</span>
+                                                        {% else %}
+                                                        <span class="pattern-status missing">Brak PDF</span>
+                                                        {% endif %}
+                                                        <div class="mt-1">
+                                                            {% for color in (row.colors or [])[:3] %}
+                                                            <span class="color-chip">{{ color }}</span>
+                                                            {% endfor %}
+                                                            {% if (row.colors or [])|length > 3 %}
+                                                            <span class="color-chip">+{{ (row.colors or [])|length - 3 }}</span>
+                                                            {% elif not row.colors %}
+                                                            <span class="small text-muted">Brak odczytanych kolorów</span>
+                                                            {% endif %}
+                                                        </div>
+                                                        {% if row.lub_number %}
+                                                        <div class="mt-1"><span class="lub-number">{{ row.lub_number }}</span> <span class="lub-duplicate-badge" data-lub-duplicate></span></div>
+                                                        {% else %}
+                                                        <span class="lub-duplicate-badge" data-lub-duplicate></span>
+                                                        {% endif %}
+                                                    </div>
+                                                </div>
+                                            </td>
                                             {% for col in plan_columns %}
                                             {% set cell = (row.excel_map or {}).get(col) %}
                                             <td title="{{ cell if cell is not none else '' }}">{% if cell is none or cell == '' %}—{% else %}{{ cell }}{% endif %}</td>
@@ -533,20 +848,11 @@
                                                 <span class="prep-pill {% if row.farby_prep_status == 'ready' %}ready{% endif %}">F</span>
                                                 <span class="prep-pill {% if row.polimery_prep_status == 'ready' %}ready{% endif %}">P</span>
                                             </td>
-                                            <td class="sticky-r0">
-                                                {% if row.status != 'in_progress' %}
-                                                <button type="button" class="btn btn-sm btn-outline-danger py-0 px-1 btn-restore-pool"
-                                                        title="Przywróć do puli (hasło)"
-                                                        data-plan-id="{{ row.id }}"
-                                                        data-job-id="{{ row.color_job_id or '' }}"
-                                                        data-label="{{ row.order_number or row.id }}">↩</button>
-                                                {% endif %}
-                                            </td>
                                         </tr>
                                         {% if not loop.last %}
                                         {% set co = cos[loop.index0] if loop.index0 < cos|length else none %}
                                         <tr class="plan-co-row" data-changeover data-from="{{ row.id }}" data-machine="{{ m }}">
-                                            <td colspan="{{ 3 + (plan_columns|length) + 3 }}">
+                                            <td colspan="{{ 4 + (plan_columns|length) + 2 }}">
                                                 {% if co and co.ok %}
                                                 ↓ {{ co.shared_count }} wspólnych · {{ co.add_count }} do zmiany
                                                 <button type="button" class="btn btn-link btn-sm py-0 px-1" data-toggle-co>szczegóły</button>
@@ -563,7 +869,7 @@
                                         {% endif %}
                                         {% endfor %}
                                         {% else %}
-                                        <tr class="live-empty-row" data-machine="{{ m }}"><td colspan="{{ 3 + (plan_columns|length) + 3 }}" class="text-muted">Brak aktywnych zleceń na {{ m }}</td></tr>
+                                        <tr class="live-empty-row" data-machine="{{ m }}"><td colspan="{{ 4 + (plan_columns|length) + 2 }}" class="text-muted">Brak aktywnych zleceń na {{ m }}</td></tr>
                                         {% endif %}
                                     </tbody>
                                     {% endfor %}
@@ -597,10 +903,10 @@
                                             <div class="d-flex align-items-start gap-1">
                                                 <div class="match-slot" data-match-slot></div>
                                                 <button type="button" class="btn btn-sm btn-outline-danger py-0 btn-restore-pool"
-                                                        title="Przywróć do puli (hasło)"
+                                                        title="Usuń z draftu (hasło)" aria-label="Usuń z draftu"
                                                         data-item-id="{{ item.id }}"
                                                         data-job-id="{{ item.color_job_id or '' }}"
-                                                        data-label="{{ item.order_number or item.id }}">↩</button>
+                                                        data-label="{{ item.order_number or item.id }}">×</button>
                                             </div>
                                         </div>
                                         <div class="match-details" data-match-details></div>
@@ -734,11 +1040,11 @@
   <div class="modal-dialog modal-sm modal-dialog-centered">
     <div class="modal-content">
       <div class="modal-header py-2">
-        <h5 class="modal-title">Przywróć do puli</h5>
+        <h5 class="modal-title">Usuń z draftu</h5>
         <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Zamknij"></button>
       </div>
       <div class="modal-body">
-        <p class="small text-muted mb-2">Praca zniknie z kolejki maszyny (tylko <em>planned</em>) i wróci do puli. Podaj swoje hasło.</p>
+        <p class="small text-muted mb-2" id="restorePoolHelp">Pozycja zostanie usunięta z draftu. Podaj swoje hasło.</p>
         <div class="fw-semibold small mb-2" id="restorePoolLabel">—</div>
         <label class="form-label small mb-1" for="restorePoolPassword">Hasło</label>
         <input type="password" class="form-control form-control-sm" id="restorePoolPassword" autocomplete="current-password">
@@ -746,7 +1052,7 @@
       </div>
       <div class="modal-footer py-2">
         <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Anuluj</button>
-        <button type="button" class="btn btn-danger btn-sm" id="restorePoolConfirm">Przywróć</button>
+        <button type="button" class="btn btn-danger btn-sm" id="restorePoolConfirm">Usuń z draftu</button>
       </div>
     </div>
   </div>
@@ -786,12 +1092,14 @@
   document.addEventListener('error', (e) => {
     const img = e.target;
     if (!(img instanceof HTMLImageElement)) return;
-    if (!img.classList.contains('job-thumb') && !img.classList.contains('q-thumb') && !img.classList.contains('matcher-preview')) {
+    if (!img.classList.contains('job-thumb') && !img.classList.contains('q-thumb') && !img.classList.contains('pattern-thumb') && !img.classList.contains('matcher-preview')) {
       return;
     }
     const wrap = img.closest('.thumb-wrap');
     const empty = document.createElement('div');
-    empty.className = img.classList.contains('q-thumb') ? 'q-thumb-empty' : 'job-thumb-empty';
+    empty.className = img.classList.contains('pattern-thumb')
+      ? 'pattern-thumb-empty'
+      : (img.classList.contains('q-thumb') ? 'q-thumb-empty' : 'job-thumb-empty');
     empty.innerHTML = '<i class="fas fa-file-pdf"></i>';
     if (wrap) {
       wrap.replaceWith(empty);
@@ -802,6 +1110,10 @@
 
   let anchor = null;
   let matchSource = null;
+  let matchRequestId = 0;
+  let selectedPlanId = null;
+  let selectedColorSignature = '';
+  const operatorPlans = new Map();
   let liveSignature = '';
   let livePollBusy = false;
   let liveDragging = false;
@@ -820,6 +1132,24 @@
     matchStatus: document.getElementById('matchStatus'),
     liveStatus: document.getElementById('liveQueuesStatus'),
     placementHints: document.getElementById('placementHints'),
+  };
+  const operatorEls = {
+    colors: document.getElementById('operatorColors'),
+    colorCount: document.getElementById('operatorColorCount'),
+    placementHints: document.getElementById('operatorPlacementHints'),
+    matchStatus: document.getElementById('operatorMatchStatus'),
+    orderTitle: document.getElementById('selectedOrderTitle'),
+    orderSubtitle: document.getElementById('selectedOrderSubtitle'),
+    orderFacts: document.getElementById('selectedOrderFacts'),
+    status: document.getElementById('selectedStatus'),
+    excelDetails: document.getElementById('selectedExcelDetails'),
+    excelSummary: document.getElementById('selectedExcelSummary'),
+    excelFields: document.getElementById('selectedExcelFields'),
+    pdfFrame: document.getElementById('selectedPdfFrame'),
+    pdfEmpty: document.getElementById('selectedPdfEmpty'),
+    pdfMeta: document.getElementById('selectedPdfMeta'),
+    pdfFit: document.getElementById('selectedPdfFit'),
+    pdfOpen: document.getElementById('selectedPdfOpen'),
   };
 
   function toast(msg, ok=true) {
@@ -896,9 +1226,9 @@
         <div class="d-flex align-items-start gap-1">
           <div class="match-slot" data-match-slot></div>
           <button type="button" class="btn btn-sm btn-outline-danger py-0 btn-restore-pool"
-                  title="Przywróć do puli (hasło)"
+                  title="Usuń z draftu (hasło)" aria-label="Usuń z draftu"
                   data-item-id="${item.id}" data-job-id="${item.color_job_id || ''}"
-                  data-label="${escapeHtml(item.order_number || item.id)}">↩</button>
+                  data-label="${escapeHtml(item.order_number || item.id)}">×</button>
         </div>
       </div>
       <div class="match-details" data-match-details></div>`;
@@ -1067,20 +1397,255 @@
     return escapeHtml(value);
   }
 
+  function normalizedFieldLabel(value) {
+    return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[_\s]+/g, ' ').trim();
+  }
+
+  function excelValue(row, keys) {
+    for (const key of keys) {
+      if (row[key] !== undefined && row[key] !== null && row[key] !== '') return row[key];
+    }
+    const wanted = new Set(keys.map(normalizedFieldLabel));
+    for (const [label, value] of Object.entries(row.excel_map || {})) {
+      if (wanted.has(normalizedFieldLabel(label)) && value !== undefined && value !== null && value !== '') {
+        return value;
+      }
+    }
+    return '';
+  }
+
+  function statusLabel(status) {
+    return ({ planned: 'Zaplanowane', in_progress: 'W toku', completed: 'Zakończone' })[status] || status || '—';
+  }
+
+  function renderSelectedPdf(row) {
+    const url = row && row.pdf_available ? (row.pdf_url || '') : '';
+    const currentUrl = operatorEls.pdfFrame.dataset.pdfUrl || '';
+    if (url !== currentUrl) {
+      operatorEls.pdfFrame.dataset.pdfUrl = url;
+      operatorEls.pdfFrame.src = url ? `${url}#page=1&zoom=page-width` : 'about:blank';
+    }
+    operatorEls.pdfFrame.hidden = !url;
+    operatorEls.pdfEmpty.hidden = Boolean(url);
+    operatorEls.pdfEmpty.textContent = row
+      ? (url ? '' : (row.pdf_match_status === 'ambiguous'
+        ? 'PDF nie został jednoznacznie dopasowany do tej pracy.'
+        : 'Brak dostępnego PDF dla wybranej pracy.'))
+      : 'Wybierz pracę, aby wyświetlić powiązany wielostronicowy PDF.';
+    operatorEls.pdfMeta.textContent = url ? `Zlecenie ${row.order_number || '—'} · nawigacja stron w czytniku PDF` : (row ? 'Podgląd niedostępny' : 'Wybierz zlecenie z kolejki');
+    operatorEls.pdfFit.disabled = !url;
+    operatorEls.pdfOpen.classList.toggle('d-none', !url);
+    if (url) operatorEls.pdfOpen.href = url;
+    else operatorEls.pdfOpen.removeAttribute('href');
+  }
+
+  function renderSelectedDetails(row) {
+    if (!row) {
+      operatorEls.orderTitle.textContent = 'Wybierz pozycję z kolejki';
+      operatorEls.orderSubtitle.textContent = 'Dane i podgląd aktualizują się po kliknięciu pracy.';
+      operatorEls.orderFacts.innerHTML = '';
+      operatorEls.status.hidden = true;
+      operatorEls.excelDetails.hidden = true;
+      return;
+    }
+    const title = row.order_name || `Zlecenie ${row.order_number || '—'}`;
+    operatorEls.orderTitle.textContent = title;
+    operatorEls.orderSubtitle.textContent = `Zlecenie ${row.order_number || '—'} · Artwork ${row.artwork_number || '—'}`;
+    operatorEls.status.textContent = statusLabel(row.status);
+    operatorEls.status.classList.toggle('in-progress', row.status === 'in_progress');
+    operatorEls.status.hidden = false;
+
+    const facts = [
+      ['Maszyna', row.machine],
+      ['Materiał', excelValue(row, ['material_number', 'Materiał', 'Opis materiału', 'laminate', 'Web', 'Foil'])],
+      ['Termin rozpoczęcia', excelValue(row, ['setup_start', 'planned_date', 'Setup Start date', 'Earliest MAD'])],
+      ['Szerokość', excelValue(row, ['slit_width', 'Slit Width'])],
+      ['Długość', excelValue(row, ['meters', 'raw_web_used', 'Lenght', 'Length', 'Raw Web Used'])],
+      ['Nakład', excelValue(row, ['pieces', 'wbpr_qty', 'Production order qty', 'WBPR order qty UN', 'Remain to Produce'])],
+      ['LUB', row.lub_number],
+      ['Priorytet', excelValue(row, ['priority_text', 'Priority text'])],
+    ].filter(([, value]) => value !== undefined && value !== null && value !== '');
+    operatorEls.orderFacts.innerHTML = facts.map(([label, value]) => `
+      <div class="operator-fact"><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd></div>
+    `).join('');
+
+    const represented = new Set([
+      'zlecenie', 'order number', 'sap', 'artwork', 'artwork number', 'maszyna', 'machine',
+      'drukarka', 'stanowisko robocze', 'material', 'materiał', 'opis materiału', 'laminate',
+      'laminat', 'foil', 'web', 'setup start date', 'setup start time', 'planned date',
+      'slit width', 'lenght', 'length', 'production order qty', 'wbpr order qty un',
+      'remain to produce', 'raw web used', 'numer wzorca', 'lub number', 'nazwa 1',
+      'priority text',
+    ].map(normalizedFieldLabel));
+    const extras = (row.excel_fields || []).filter(field =>
+      field && field.label && field.value !== null && field.value !== '' &&
+      !represented.has(normalizedFieldLabel(field.label))
+    );
+    operatorEls.excelDetails.hidden = extras.length === 0;
+    operatorEls.excelSummary.textContent = `Pozostałe dane z Excela (${extras.length})`;
+    operatorEls.excelFields.innerHTML = extras.map(field => `
+      <div><strong>${escapeHtml(field.label)}</strong>${escapeHtml(field.value)}</div>
+    `).join('');
+  }
+
+  function renderOperatorColors(colorData) {
+    const details = (colorData && colorData.color_details) || [];
+    const names = (colorData && colorData.colors) || [];
+    const count = Number(colorData && colorData.color_count) || details.length || names.length;
+    operatorEls.colorCount.textContent = `Kolory wybranej pracy · ${count}`;
+    if (details.length) {
+      operatorEls.colors.innerHTML = details.map(color => {
+        const code = String(color.color_code || '');
+        const match = code.match(/^#?([0-9a-f]{6})$/i);
+        const style = match ? ` style="background-color:#${match[1]}"` : '';
+        const station = color.station_no ? `St. ${escapeHtml(color.station_no)} · ` : '';
+        return `<div class="operator-color">
+          <span class="operator-color-swatch ${match ? '' : 'unknown'}"${style} aria-hidden="true"></span>
+          <span class="operator-color-name">${station}${escapeHtml(color.color_name || 'Kolor')}</span>
+          <code class="operator-color-code">${escapeHtml(code || '—')}</code>
+        </div>`;
+      }).join('');
+    } else if (names.length) {
+      operatorEls.colors.innerHTML = names.map(name => `
+        <div class="operator-color">
+          <span class="operator-color-swatch unknown" aria-hidden="true"></span>
+          <span class="operator-color-name">${escapeHtml(name)}</span>
+          <code class="operator-color-code">—</code>
+        </div>
+      `).join('');
+    } else {
+      operatorEls.colors.innerHTML = '<span class="text-muted small">Brak odczytanych kolorów w bazie.</span>';
+    }
+  }
+
+  function renderOperatorQueueCard(row, position) {
+    const machine = row.machine || '';
+    const active = row.status === 'in_progress';
+    const thumb = row.thumbnail_path
+      ? `<img class="q-thumb" src="${escapeHtml(row.thumbnail_path)}" alt="Miniatura artwork ${escapeHtml(row.artwork_number || row.order_number || '')}">`
+      : '<span class="q-thumb-empty"><i class="fas fa-file-pdf"></i></span>';
+    const colors = (row.colors || []).slice(0, 3).map(color =>
+      `<span class="color-chip">${escapeHtml(color)}</span>`
+    ).join('') || '<span class="color-chip">Brak kolorów</span>';
+    const extraColor = (row.colors || []).length > 3
+      ? `<span class="color-chip">+${row.colors.length - 3}</span>`
+      : '';
+    const material = excelValue(row, ['material_number', 'material_desc_alt', 'laminate', 'web', 'foil', 'Materiał', 'Opis materiału']);
+    const estimate = row.estimated_time || excelValue(row, ['estimated_time', 'estimated production time', 'czas produkcji']);
+    return `<div class="q-row operator-job-card ${active ? 'in-progress' : ''}"
+         tabindex="0" role="button"
+         aria-label="Zlecenie ${escapeHtml(row.order_number || '—')}, artwork ${escapeHtml(row.artwork_number || 'brak')}, maszyna ${escapeHtml(machine)}"
+         data-plan-id="${row.id}" data-machine="${escapeHtml(machine)}"
+         data-status="${escapeHtml(row.status || '')}"
+         data-color-job-id="${row.color_job_id == null ? '' : row.color_job_id}"
+         data-order-number="${escapeHtml(row.order_number || '')}"
+         data-lub="${escapeHtml(row.lub_number || '')}"
+         data-pdf-match-status="${escapeHtml(row.pdf_match_status || '')}"
+         data-colors="${escapeHtml(JSON.stringify(row.colors || []))}"
+         data-plan-json="${escapeHtml(JSON.stringify(row))}"
+         ${active ? '' : 'draggable="true"'}>
+      <span class="q-pos">${position}</span>${thumb}
+      <span class="operator-job-copy">
+        <span class="operator-job-number"><span>Zlecenie</span><strong>${escapeHtml(row.order_number || '—')}</strong></span>
+        <span class="operator-job-artwork">Artwork: ${escapeHtml(row.artwork_number || '—')}</span>
+        <span class="operator-job-material">Materiał: ${escapeHtml(material || '—')}</span>
+        <span class="operator-job-colors">${colors}${extraColor}</span>
+        ${active ? '<span class="operator-job-status in-progress">W toku</span>' : ''}
+        ${estimate ? `<span class="operator-job-artwork">Czas: ${escapeHtml(estimate)}</span>` : ''}
+      </span>
+    </div>`;
+  }
+
+  function renderSelectedPlan(row, { compareColors = false } = {}) {
+    if (!row) return;
+    selectedPlanId = String(row.id || row.plan_id || '');
+    document.querySelectorAll('.operator-job-card.selected').forEach(item => item.classList.remove('selected'));
+    document.querySelectorAll(`.operator-job-card[data-plan-id="${selectedPlanId}"]`).forEach(item => item.classList.add('selected'));
+    renderSelectedDetails(row);
+    renderSelectedPdf(row);
+    renderOperatorColors(row);
+    const signature = JSON.stringify([row.color_job_id, row.colors, row.color_details]);
+    if (compareColors || signature !== selectedColorSignature) {
+      selectedColorSignature = signature;
+      anchor = {
+        id: row.color_job_id || row.id,
+        order_number: row.order_number || '',
+        order_name: row.order_name || '',
+        thumbnail_path: row.thumbnail_path || '',
+        colors: row.colors || [],
+        color_details: row.color_details || [],
+        color_count: row.color_count || (row.colors || []).length,
+      };
+      renderAnchor();
+      loadColorMatchFromSource(
+        { kind: 'live', planId: row.id, jobId: row.color_job_id || null },
+        anchor
+      );
+    }
+  }
+
+  function renderOperatorQueues(payload) {
+    let matchReloaded = false;
+    operatorPlans.clear();
+    machines.forEach((machine, machineIndex) => {
+      const list = document.getElementById(`operator-live-${machine}`);
+      if (!list) return;
+      const rows = payload.machines?.[machine] || [];
+      const panel = list.closest('.operator-machine');
+      const count = panel && panel.querySelector('[data-queue-count]');
+      if (count) count.textContent = String(rows.length);
+      rows.forEach(row => {
+        row.machine = machine;
+        operatorPlans.set(String(row.id), row);
+      });
+      list.innerHTML = rows.length
+        ? rows.map((row, index) => renderOperatorQueueCard(row, index + 1)).join('')
+        : '<div class="operator-empty">Brak aktywnych zleceń</div>';
+      bindSortableList(list);
+      if (panel) panel.dataset.machineIndex = String(machineIndex);
+    });
+
+    const selected = operatorPlans.get(String(selectedPlanId));
+    if (selected) {
+      const nextSignature = JSON.stringify([selected.color_job_id, selected.colors, selected.color_details]);
+      matchReloaded = !selectedPlanId || nextSignature !== selectedColorSignature;
+      renderSelectedPlan(selected, { compareColors: matchReloaded });
+    } else {
+      const firstPlan = machines
+        .flatMap(machine => payload.machines?.[machine] || [])
+        .find(row => row.status === 'in_progress') ||
+        machines.flatMap(machine => payload.machines?.[machine] || [])[0];
+      if (firstPlan) {
+        matchReloaded = true;
+        renderSelectedPlan(firstPlan, { compareColors: true });
+      }
+      else {
+        selectedPlanId = null;
+        selectedColorSignature = '';
+        renderSelectedDetails(null);
+        renderSelectedPdf(null);
+        renderOperatorColors(null);
+        operatorEls.placementHints.innerHTML = '<span class="text-muted small">Brak aktywnych pozycji do porównania.</span>';
+        operatorEls.matchStatus.textContent = '';
+      }
+    }
+    return matchReloaded;
+  }
+
   function syncPlanHeader(columns) {
     if (Array.isArray(columns) && columns.length) planColumns = columns;
     const thead = document.querySelector('#planSheet thead tr');
     if (!thead) return;
-    let html = `<th class="sticky-l0" title="Przeciągnij"></th><th class="sticky-l1">#</th><th class="sticky-l2">Masz.</th>`;
+    let html = `<th class="sticky-l0" title="Przeciągnij"></th><th class="sticky-l1">#</th><th class="sticky-l2">Masz.</th><th>PDF / kolory / LUB</th>`;
     planColumns.forEach(col => { html += `<th title="${escapeHtml(col)}">${escapeHtml(col)}</th>`; });
-    html += `<th class="sticky-r2">Kol.</th><th class="sticky-r1">Prep</th><th class="sticky-r0"></th>`;
+    html += `<th class="sticky-r2">Kol.</th><th class="sticky-r1">Prep</th>`;
     thead.innerHTML = html;
     const hint = document.getElementById('planColumnsHint');
     if (hint) hint.style.display = planColumns.length ? 'none' : '';
   }
 
   function changeoverHtml(co, machine) {
-    const span = 3 + planColumns.length + 3;
+    const span = 4 + planColumns.length + 2;
     if (!co) {
       return `<tr class="plan-co-row" data-changeover data-machine="${escapeHtml(machine || '')}"><td colspan="${span}">↓ brak danych</td></tr>`;
     }
@@ -1100,6 +1665,35 @@
     </tr>`;
   }
 
+  function patternCellHtml(row) {
+    const status = row.pdf_match_status || (row.color_job_id ? 'matched' : 'missing');
+    const statusLabels = {
+      matched: ['matched', 'PDF dopasowany'],
+      ambiguous: ['ambiguous', 'Niejednoznaczny PDF'],
+      missing: ['missing', 'Brak PDF'],
+    };
+    const [statusClass, statusLabel] = statusLabels[status] || statusLabels.missing;
+    const thumb = row.thumbnail_path
+      ? `<img class="pattern-thumb" src="${escapeHtml(row.thumbnail_path)}" alt="Miniatura ${escapeHtml(row.order_number || '')}" data-lightbox="${escapeHtml(row.thumbnail_path)}">`
+      : '<span class="pattern-thumb-empty">PDF</span>';
+    const colors = row.colors || [];
+    const colorList = colors.length
+      ? `${chips(colors.slice(0, 3))}${colors.length > 3 ? `<span class="color-chip">+${colors.length - 3}</span>` : ''}`
+      : '<span class="small text-muted">Brak odczytanych kolorów</span>';
+    const lub = row.lub_number
+      ? `<span class="lub-number">${escapeHtml(row.lub_number)}</span>`
+      : '';
+    return `<td class="pattern-cell">
+      <div class="pattern-summary">${thumb}
+        <div class="pattern-meta">
+          <span class="pattern-status ${statusClass}">${statusLabel}</span>
+          <div class="mt-1">${colorList}</div>
+          <div class="mt-1">${lub} <span class="lub-duplicate-badge" data-lub-duplicate></span></div>
+        </div>
+      </div>
+    </td>`;
+  }
+
   function liveRowHtml(row, pos) {
     const active = row.status === 'in_progress';
     const machine = row.machine || '';
@@ -1113,11 +1707,14 @@
          data-status="${escapeHtml(row.status || '')}"
          data-color-job-id="${row.color_job_id == null ? '' : row.color_job_id}"
          data-order-number="${escapeHtml(row.order_number || '')}"
+         data-lub="${escapeHtml(row.lub_number || '')}"
+         data-pdf-match-status="${escapeHtml(row.pdf_match_status || '')}"
          data-colors='${escapeHtml(JSON.stringify(row.colors || []))}'
          ${active ? '' : 'draggable="true"'}>
       <td class="sticky-l0"><span class="drag-handle" title="Przeciągnij">⠿</span></td>
       <td class="sticky-l1">${pos}</td>
       <td class="sticky-l2 col-machine">${escapeHtml(machine)}</td>
+      ${patternCellHtml(row)}
       ${cells}
       <td class="sticky-r2">
         <span class="prep-pill">${row.color_count || 0}</span>
@@ -1126,12 +1723,6 @@
       <td class="sticky-r1">
         ${prepPill('F', row.farby_prep_status === 'ready')}
         ${prepPill('P', row.polimery_prep_status === 'ready')}
-      </td>
-      <td class="sticky-r0">
-        ${active ? '' : `<button type="button" class="btn btn-sm btn-outline-danger py-0 px-1 btn-restore-pool"
-            title="Przywróć do puli (hasło)" data-plan-id="${row.id}"
-            data-job-id="${row.color_job_id == null ? '' : row.color_job_id}"
-            data-label="${escapeHtml(row.order_number || row.id)}">↩</button>`}
       </td>
     </tr>`;
   }
@@ -1144,6 +1735,36 @@
       btn.innerHTML = `${escapeHtml(key)} <span class="opacity-75">(${st?.count || 0})</span>`;
     });
   }
+
+  function updateLubDuplicateBadges() {
+    const groups = new Map();
+    document.querySelectorAll('#planSheet .q-row[data-lub]').forEach(row => {
+      const lub = normalizeLubKey(row.dataset.lub);
+      if (!lub) return;
+      groups.set(lub, (groups.get(lub) || 0) + 1);
+    });
+    document.querySelectorAll('#planSheet .q-row[data-lub]').forEach(row => {
+      const lub = normalizeLubKey(row.dataset.lub);
+      const count = lub ? (groups.get(lub) || 0) : 0;
+      const badge = row.querySelector('[data-lub-duplicate]');
+      row.classList.toggle('lub-duplicate', count > 1);
+      if (badge) {
+        badge.textContent = count > 1 ? `×${count} pozycje` : '';
+        badge.style.display = count > 1 ? 'inline-block' : 'none';
+        badge.title = count > 1 ? `${row.dataset.lub}: ten LUB występuje w ${count} pozycjach planu` : '';
+      }
+    });
+  }
+
+  function normalizeLubKey(value) {
+    return String(value || '')
+      .toUpperCase()
+      .replace(/^LUB/, '')
+      .replace(/[^A-Z0-9]/g, '')
+      .replace(/^0+(?=\d)/, '');
+  }
+
+  updateLubDuplicateBadges();
 
   function applyPlanFilter() {
     document.querySelectorAll('#planSheet tbody').forEach(tbody => {
@@ -1160,12 +1781,11 @@
     if (payload.columns) syncPlanHeader(payload.columns);
     updateMachineFilterCounts(payload.stats || {});
     machines.forEach(m => {
-      const list = document.querySelector(`.live-queue-list[data-machine="${m}"]`);
+      const list = document.querySelector(`.legacy-live-queue-list[data-machine="${m}"]`);
       if (!list) return;
       const rows = payload.machines?.[m] || [];
       const cos = payload.changeovers?.[m] || [];
-      list.dataset.sortBound = '0';
-      const span = 3 + planColumns.length + 3;
+      const span = 4 + planColumns.length + 2;
       if (!rows.length) {
         list.innerHTML = `<tr class="live-empty-row" data-machine="${escapeHtml(m)}"><td colspan="${span}" class="text-muted">Brak aktywnych zleceń na ${escapeHtml(m)}</td></tr>`;
       } else {
@@ -1178,8 +1798,10 @@
       }
       bindSortableList(list);
     });
+    const selectedMatchReloaded = renderOperatorQueues(payload);
+    updateLubDuplicateBadges();
     applyPlanFilter();
-    if (matchSource) reloadActiveMatch();
+    if (matchSource && !selectedMatchReloaded) reloadActiveMatch();
   }
 
   document.getElementById('planFilters')?.addEventListener('click', e => {
@@ -1198,7 +1820,12 @@
   function queuesSignature(payload) {
     return machines.map(m => {
       const rows = payload.machines?.[m] || [];
-      return m + ':' + rows.map(r => `${r.id}:${r.status}:${r.sort_order}:${r.farby_prep_status}:${r.polimery_prep_status}:${r.color_count}`).join(',');
+      return m + ':' + JSON.stringify(rows.map(r => [
+        r.id, r.status, r.sort_order, r.machine, r.order_number, r.order_name,
+        r.artwork_number, r.lub_number, r.color_count, r.colors, r.color_details,
+        r.pdf_match_status, r.pdf_available, r.thumbnail_path, r.material_number,
+        r.laminate, r.meters, r.pieces, r.planned_date, r.setup_start, r.excel_map,
+      ]));
     }).join('|');
   }
 
@@ -1233,12 +1860,17 @@
   function clearQueueMatches() {
     document.querySelectorAll('[data-match-slot]').forEach(slot => { slot.innerHTML = ''; });
     document.querySelectorAll('[data-match-details]').forEach(d => { d.innerHTML = ''; d.classList?.remove?.('open'); });
+    document.querySelectorAll('.q-row.match-suggested').forEach(row => row.classList.remove('match-suggested'));
   }
 
   function renderMatchOnItem(itemEl, entry) {
     const slot = itemEl.querySelector('[data-match-slot]');
     if (!slot) return;
     const match = entry && entry.match;
+    itemEl.classList.toggle(
+      'match-suggested',
+      Boolean(match && Number(match.similarity_percent) >= 40 && !match.same_job)
+    );
     if (!match) {
       slot.innerHTML = '<span class="match-badge band-none">—</span>';
       return;
@@ -1271,14 +1903,27 @@
   }
 
   function renderPlacementHints(hints) {
-    if (!els.placementHints) return;
     if (!hints || !hints.length) {
-      els.placementHints.innerHTML = '<span class="text-muted">Brak wystarczających danych do sugestii (wymagane ≥40% pokrycia względem pozycji w kolejce).</span>';
+      if (els.placementHints) {
+        els.placementHints.innerHTML = '<span class="text-muted">Brak podobnego wzoru z wynikiem co najmniej 40%.</span>';
+      }
+      if (operatorEls.placementHints) {
+        operatorEls.placementHints.innerHTML = '<span class="text-muted small">Brak podobnego wzoru z wynikiem co najmniej 40%.</span>';
+      }
       return;
     }
-    els.placementHints.innerHTML = hints.map(h =>
-      `<div class="mb-1"><strong>${escapeHtml(h.message)}</strong></div>`
-    ).join('');
+    const markup = hints.map(h => `
+      <div class="similarity-suggestion" data-machine="${escapeHtml(h.machine)}" data-plan-id="${escapeHtml(h.plan_id || '')}">
+        <div class="d-flex justify-content-between align-items-center gap-2">
+          <span class="similarity-machine">${escapeHtml(h.machine)}</span>
+          <span class="match-badge band-${escapeHtml(h.similarity_band || 'low')}">${escapeHtml(h.similarity_label || `${Math.round(h.similarity_percent || 0)}%`)}</span>
+        </div>
+        <div class="small"><strong>${escapeHtml(h.order_number || '—')}</strong> · pozycja ${Number(h.position) || '—'}${h.order_name ? ` · ${escapeHtml(h.order_name)}` : ''}</div>
+        <div class="mt-1">${chips(h.shared || [], 'chip-shared')}</div>
+        ${h.plan_id ? `<button type="button" class="btn btn-link btn-sm p-0 mt-1" data-select-plan="${escapeHtml(h.plan_id)}">Przejdź do podobnej pracy</button>` : ''}
+      </div>`).join('');
+    if (els.placementHints) els.placementHints.innerHTML = markup;
+    if (operatorEls.placementHints) operatorEls.placementHints.innerHTML = markup;
   }
 
   function clearMatchSelectionClasses() {
@@ -1323,23 +1968,44 @@
     els.anchorColorCount.textContent = `${anchor.color_count || (anchor.colors || []).length} kolorów`;
     els.anchorColors.innerHTML = chips(anchor.colors || []);
     els.anchorAssign.innerHTML = assignBtns(anchor.id);
+    renderOperatorColors(anchor);
   }
 
   async function loadColorMatchFromSource(source, previewJob) {
+    const requestId = ++matchRequestId;
     markMatchSource(source);
     els.empty.style.display = 'none';
     els.body.style.display = 'block';
     if (previewJob) { anchor = previewJob; renderAnchor(); }
     els.matchStatus.textContent = 'Porównywanie…';
+    operatorEls.matchStatus.textContent = 'Porównywanie podobieństwa kolorów…';
     clearQueueMatches();
     const q = colorMatchQuery(source);
-    if (!q) { els.matchStatus.textContent = 'Brak powiązania z katalogiem kolorów.'; return; }
-    const res = await fetch(`/planista/api/color-match?${q}`, {
-      headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
-    });
-    const data = await res.json().catch(() => null);
+    if (!q) {
+      els.matchStatus.textContent = 'Brak powiązania z katalogiem kolorów.';
+      operatorEls.matchStatus.textContent = 'Brak powiązania z katalogiem kolorów.';
+      renderPlacementHints([]);
+      return;
+    }
+    let data;
+    try {
+      const res = await fetch(`/planista/api/color-match?${q}`, {
+        headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+      });
+      data = await res.json().catch(() => null);
+      if (requestId !== matchRequestId) return;
+      if (!res.ok && data?.ok) data.ok = false;
+    } catch (error) {
+      if (requestId !== matchRequestId) return;
+      const message = error instanceof Error ? error.message : 'Błąd połączenia';
+      els.matchStatus.textContent = `Nie udało się pobrać podobieństw: ${message}`;
+      operatorEls.matchStatus.textContent = `Nie udało się pobrać podobieństw: ${message}`;
+      renderPlacementHints([]);
+      return;
+    }
     if (!data?.ok) {
       els.matchStatus.textContent = data?.error || 'Brak danych dopasowania.';
+      operatorEls.matchStatus.textContent = data?.error || 'Brak danych dopasowania.';
       renderPlacementHints([]);
       return;
     }
@@ -1349,6 +2015,7 @@
       order_name: data.selected.order_name,
       thumbnail_path: data.selected.thumbnail_path,
       colors: data.selected.colors || [],
+      color_details: anchor?.color_details || [],
       color_count: data.selected.color_count || 0,
     };
     renderAnchor();
@@ -1357,7 +2024,9 @@
     }
     applyQueueMatches(data);
     renderPlacementHints(data.placement_hints || []);
-    els.matchStatus.textContent = `Źródło: ${source.kind}. Pokrycie informacyjne przy pozycjach (kolejność bez zmian).`;
+    const statusText = `Źródło: ${source.kind}. Sugestie porządkują kandydatów według podobieństwa; kolejność planu pozostaje bez zmian.`;
+    els.matchStatus.textContent = statusText;
+    operatorEls.matchStatus.textContent = statusText;
   }
 
   function reloadActiveMatch() {
@@ -1518,7 +2187,7 @@
       const jobId = live.dataset.colorJobId ? Number(live.dataset.colorJobId) : null;
       loadColorMatchFromSource(
         { kind: 'live', planId, jobId },
-        { id: jobId || planId, order_number: live.dataset.orderNumber || '', order_name: '', colors, color_count: colors.length, thumbnail_path: live.querySelector('.q-thumb')?.src || '' }
+        { id: jobId || planId, order_number: live.dataset.orderNumber || '', order_name: '', colors, color_count: colors.length, thumbnail_path: live.querySelector('.pattern-thumb, .q-thumb')?.src || '' }
       );
     }
   });
@@ -1534,16 +2203,64 @@
     insertLiveJob(btn.dataset.jobId, btn.dataset.machine);
   });
 
+  const operatorQueuesEl = document.getElementById('operatorQueues');
+  operatorQueuesEl?.addEventListener('click', e => {
+    const toggle = e.target.closest('[data-toggle-queue]');
+    if (toggle) {
+      const panel = toggle.closest('.operator-machine');
+      const expanded = panel.classList.toggle('is-expanded');
+      toggle.setAttribute('aria-expanded', String(expanded));
+      toggle.textContent = expanded ? 'Zwiń kolejkę' : 'Pełna kolejka';
+      return;
+    }
+    const card = e.target.closest('.operator-job-card');
+    if (!card) return;
+    let plan = operatorPlans.get(String(card.dataset.planId));
+    if (!plan) {
+      try { plan = JSON.parse(card.dataset.planJson || 'null'); } catch (_) {}
+    }
+    if (plan) renderSelectedPlan(plan, { compareColors: true });
+  });
+  operatorQueuesEl?.addEventListener('keydown', e => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const card = e.target.closest('.operator-job-card');
+    if (!card) return;
+    e.preventDefault();
+    let plan = operatorPlans.get(String(card.dataset.planId));
+    if (!plan) {
+      try { plan = JSON.parse(card.dataset.planJson || 'null'); } catch (_) {}
+    }
+    if (plan) renderSelectedPlan(plan, { compareColors: true });
+  });
+  operatorEls.placementHints?.addEventListener('click', e => {
+    const button = e.target.closest('[data-select-plan]');
+    if (!button) return;
+    const plan = operatorPlans.get(String(button.dataset.selectPlan));
+    if (plan) renderSelectedPlan(plan, { compareColors: true });
+  });
+  operatorEls.pdfFit?.addEventListener('click', () => {
+    const url = operatorEls.pdfFrame.dataset.pdfUrl;
+    if (url) operatorEls.pdfFrame.src = `${url}#page=1&zoom=page-width`;
+  });
+
   // Restore modal
   let restorePending = null;
   const restoreModalEl = document.getElementById('restorePoolModal');
   const restoreModal = restoreModalEl ? bootstrap.Modal.getOrCreateInstance(restoreModalEl) : null;
   function openRestoreModal({ itemId = null, planId = null, jobId = null, label = '' } = {}) {
+    const isDraftItem = Boolean(itemId);
     restorePending = {
       item_id: itemId ? Number(itemId) : null,
       plan_id: planId ? Number(planId) : null,
       job_id: jobId ? Number(jobId) : null,
     };
+    document.querySelector('#restorePoolModal .modal-title').textContent =
+      isDraftItem ? 'Usuń z draftu' : 'Przywróć do puli';
+    document.getElementById('restorePoolHelp').textContent = isDraftItem
+      ? 'Pozycja zostanie usunięta z draftu. Podaj swoje hasło.'
+      : 'Praca zostanie usunięta z aktywnej kolejki. Podaj swoje hasło.';
+    document.getElementById('restorePoolConfirm').textContent =
+      isDraftItem ? 'Usuń z draftu' : 'Przywróć';
     document.getElementById('restorePoolLabel').textContent = label || 'Wybrana praca';
     document.getElementById('restorePoolPassword').value = '';
     const err = document.getElementById('restorePoolError');
@@ -1568,9 +2285,9 @@
     restoreModal?.hide();
     (data.draft_removed_ids || []).forEach(id => document.querySelector(`.draft-item[data-item-id="${id}"]`)?.remove());
     machines.forEach(setDraftHint);
-    if (data.job) restorePoolJob(data.job);
+    if (!restorePending?.item_id && data.job) restorePoolJob(data.job);
     await refreshLiveQueues({ force: true });
-    toast('Przywrócono do puli');
+    toast(restorePending?.item_id ? 'Pozycja usunięta z draftu' : 'Przywrócono do puli');
   }
   document.getElementById('restorePoolConfirm')?.addEventListener('click', confirmRestoreToPool);
   document.getElementById('restorePoolPassword')?.addEventListener('keydown', e => {

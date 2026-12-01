@@ -25,7 +25,7 @@ def test_operator_columns_letters():
 
 def test_operator_cells_from_import_meta():
     plan = {
-        "order_number": "fallback",
+        "order_number": "1004534110",
         "import_meta": json.dumps(
             {
                 "fields": [
@@ -50,6 +50,26 @@ def test_operator_cells_from_import_meta():
     assert by_letter["M"] == "1438690"
     assert by_letter["T"] == "13958"
     assert by_letter["W"] == "316524"
+
+
+def test_operator_identifiers_prefer_canonical_plan_fields():
+    plan = {
+        "order_number": "1004479594",
+        "artwork_number": "1491455",
+        "import_meta": json.dumps(
+            {
+                "fields": [
+                    {"label": "Zlecenie", "value": "1491455"},
+                    {"label": "Artwork Number", "value": "1004479594"},
+                ]
+            }
+        ),
+    }
+
+    by_letter = {cell["letter"]: cell["value"] for cell in operator_cells(plan)}
+
+    assert by_letter["D"] == "1004479594"
+    assert by_letter["G"] == "1491455"
 
 
 def test_attach_views():

@@ -70,7 +70,54 @@ def test_find_and_link_plans():
     assert find_color_job_id(cur, artwork_number="21441456") == 1
     report = link_production_plans(cur)
     assert report["linked"] == 1
-    row = cur.execute("SELECT color_job_id, artwork_number FROM production_plans WHERE id=10").fetchone()
+    row = cur.execute(
+        "SELECT color_job_id, artwork_number, order_name, pdf_match_status "
+        "FROM production_plans WHERE id=10"
+    ).fetchone()
     assert int(row["color_job_id"]) == 1
     assert row["artwork_number"] == "21441456"
+    assert row["order_name"] == "pending name"
+    assert row["pdf_match_status"] == "matched"
+    conn.close()
+
+
+def test_ambiguous_artwork_does_not_pick_latest_pdf():
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    cur = conn.cursor()
+    cur.executescript(
+        """
+        CREATE TABLE color_jobs (
+            id INTEGER PRIMARY KEY,
+            order_number TEXT,
+            artwork_number TEXT,
+            order_name TEXT,
+            source_path TEXT,
+            color_count INTEGER DEFAULT 0
+        );
+        CREATE TABLE production_plans (
+            id INTEGER PRIMARY KEY,
+            machine TEXT,
+            order_number TEXT,
+            artwork_number TEXT,
+            order_name TEXT,
+            status TEXT,
+            color_job_id INTEGER
+        );
+        INSERT INTO color_jobs (id, order_number, artwork_number) VALUES
+            (1, 'PDF-1', 'ART-1'),
+            (2, 'PDF-2', 'ART-1');
+        INSERT INTO production_plans
+            (id, machine, order_number, artwork_number, status, color_job_id)
+        VALUES (10, 'D6', 'ERP-1', 'ART-1', 'planned', 2);
+        """
+    )
+
+    report = link_production_plans(cur)
+    row = cur.execute(
+        "SELECT color_job_id, pdf_match_status FROM production_plans WHERE id=10"
+    ).fetchone()
+    assert report["checked"] == 1
+    assert row["color_job_id"] is None
+    assert row["pdf_match_status"] == "ambiguous"
     conn.close()

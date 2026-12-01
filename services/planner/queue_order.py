@@ -125,7 +125,7 @@ def insert_job_into_live_queue(
     cur.execute(
         """
         SELECT id, machine, status FROM production_plans
-        WHERE order_number=? AND status IN ('planned', 'in_progress')
+        WHERE TRIM(order_number)=?
         ORDER BY id DESC
         """,
         (order_number,),
@@ -134,6 +134,10 @@ def insert_job_into_live_queue(
     for row in active:
         st = _row_get(row, "status", 2)
         m = (_row_get(row, "machine", 1) or "").upper()
+        if st == "completed":
+            return None, f"{order_number} jest zakończone i pozostaje w historii"
+        if st == "import_inactive":
+            return None, f"{order_number} istnieje jako nieaktywne — zaimportuj aktualny plan"
         if st == "in_progress":
             return None, f"{order_number} jest w toku na {m}"
         if m != machine and st == "planned":

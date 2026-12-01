@@ -1,7 +1,7 @@
-"""Color Matching — informacyjne porównanie zestawów kolorów (bez rankingu).
+"""Color Matching — coverage comparison and symmetric similarity scoring.
 
-Procent pokrycia = |wspólne| / |unikalne kolory wybranej pracy| × 100.
-Kolejność kolejek maszyn nigdy nie jest zmieniana.
+Coverage remains directional; Jaccard is used only to rank visible suggestions.
+Queue order is never changed automatically.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from typing import Any, Sequence
 from helpers import PRODUCTION_MACHINES
 from pdf_extractor_core.similarity.normalize import normalize_color_name
 
-# Progi oznaczeń kolorystycznych w UI (tylko prezentacja, nie ranking).
+# Progi oznaczeń wizualnych; automatyczne sugestie nadal nie zmieniają planu.
 MATCH_THRESHOLD_HIGH = 70.0
 MATCH_THRESHOLD_MID = 40.0
 
@@ -38,7 +38,7 @@ def compare_color_sets(
     selected_names: Sequence[str],
     other_names: Sequence[str],
 ) -> dict[str, Any]:
-    """Porównanie zbiorów unikalnych nazw — bez Jaccarda / IDF / wag."""
+    """Compares unique names with directional coverage and symmetric Jaccard."""
 
     selected = unique_color_map(selected_names)
     other = unique_color_map(other_names)
@@ -53,6 +53,8 @@ def compare_color_sets(
     coverage = (
         round(shared_count / selected_count * 100.0, 1) if selected_count else 0.0
     )
+    union_count = len(sel_keys | oth_keys)
+    similarity = round(shared_count / union_count * 100.0, 1) if union_count else 0.0
 
     def _names(keys: set[str], primary: dict[str, str], fallback: dict[str, str]) -> list[str]:
         return sorted(
@@ -69,6 +71,9 @@ def compare_color_sets(
         "coverage_percent": coverage,
         "label": f"{shared_count}/{selected_count} — {int(round(coverage))}%",
         "band": coverage_band(coverage),
+        "similarity_percent": similarity,
+        "similarity_band": coverage_band(similarity),
+        "similarity_label": f"{shared_count}/{union_count} — {int(round(similarity))}%",
     }
 
 
@@ -118,6 +123,10 @@ def _resolve_plan_colors(cur, plan_row, cache: dict[int, list[str]]) -> tuple[in
         if jid not in cache:
             cache[jid] = _load_job_colors(cur, jid)
         return jid, cache[jid]
+
+    match_status = _row_get(plan_row, "pdf_match_status")
+    if match_status in ("missing", "ambiguous"):
+        return None, []
 
     order_number = (_row_get(plan_row, "order_number") or "").strip()
     if not order_number:

@@ -16,6 +16,7 @@ from services.planner.plan_excel import (
     is_production_plan_headers,
     map_workstation,
 )
+from services.planner.lub_import import ensure_lub_schema
 
 
 def test_map_workstation():
@@ -44,6 +45,7 @@ def _db():
             id INTEGER PRIMARY KEY,
             order_number TEXT,
             artwork_number TEXT,
+            lub_number TEXT,
             order_name TEXT,
             source_path TEXT,
             color_count INTEGER DEFAULT 0
@@ -66,12 +68,17 @@ def _db():
             color_job_id INTEGER,
             sort_order INTEGER NOT NULL DEFAULT 0
         );
+        CREATE TABLE system_settings (
+            key TEXT PRIMARY KEY,
+            value TEXT
+        );
         """
     )
     cur.execute(
         "INSERT INTO color_jobs (id, order_number, artwork_number, order_name, color_count) "
         "VALUES (1, '1570599', '1570599', 'CONTINENTE', 6)"
     )
+    ensure_lub_schema(cur)
     return conn
 
 
@@ -220,8 +227,6 @@ def test_import_planytest_file_all_columns():
         return
     conn = _db()
     cur = conn.cursor()
-    # system_settings for column labels / lub link
-    cur.execute("CREATE TABLE system_settings (key TEXT PRIMARY KEY, value TEXT)")
     report = import_production_plan_bytes(
         cur, sample.read_bytes(), filename="planytest.xlsx", imported_by="tester", replace_planned=True
     )
@@ -234,4 +239,197 @@ def test_import_planytest_file_all_columns():
     meta = __import__("json").loads(row["import_meta"])
     assert len(meta["fields"]) >= 27
     assert all(f["label"].lower() != "stanowisko robocze" for f in meta["fields"])
+    conn.close()
+
+
+def _single_plan_xlsx(
+    machine: str,
+    order_number: int,
+    artwork: int,
+    lub_number: str | None = "LUB4250",
+) -> bytes:
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["Stanowisko robocze", "Zlecenie", "Artwork Number", "Numer Wzorca"])
+    ws.append([machine, order_number, artwork, lub_number])
+    buf = BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def test_reimport_moves_existing_order_and_keeps_omitted_rows_active():
+    conn = _db()
+    cur = conn.cursor()
+    import_production_plan_bytes(cur, _xlsx(), filename="first.xlsx")
+    cur.execute(
+        "UPDATE production_plans SET machine='D8', sort_order=17 WHERE order_number='1004481816'"
+    )
+
+    report = import_production_plan_bytes(
+        cur,
+        _single_plan_xlsx("16-D006", 1004481816, 1570599),
+        filename="second.xlsx",
+    )
+
+    moved = cur.execute(
+        "SELECT machine, sort_order, status FROM production_plans WHERE order_number='1004481816'"
+    ).fetchone()
+    omitted = cur.execute(
+        "SELECT status FROM production_plans WHERE order_number='1004489999'"
+    ).fetchone()
+    assert (moved["machine"], moved["sort_order"], moved["status"]) == ("D6", 0, "planned")
+    assert omitted["status"] == "planned"
+    assert report.updated == 1
+    assert report.inactivated == 0
+    conn.close()
+
+
+def test_reimport_same_machine_preserves_manual_queue_order():
+    conn = _db()
+    cur = conn.cursor()
+    import_production_plan_bytes(cur, _xlsx(), filename="first.xlsx")
+    cur.execute(
+        "UPDATE production_plans SET sort_order=17 WHERE order_number='1004481816'"
+    )
+
+    report = import_production_plan_bytes(
+        cur,
+        _single_plan_xlsx("16-D006", 1004481816, 1570599),
+        filename="second.xlsx",
+    )
+    row = cur.execute(
+        "SELECT machine, sort_order FROM production_plans WHERE order_number='1004481816'"
+    ).fetchone()
+    assert row["machine"] == "D6"
+    assert row["sort_order"] == 17
+    assert report.updated == 1
+    conn.close()
+
+
+def test_import_is_idempotent_for_one_hundred_orders():
+    conn = _db()
+    cur = conn.cursor()
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["Stanowisko robocze", "Zlecenie", "Artwork Number"])
+    for index in range(100):
+        ws.append(["16-D006", 2000000 + index, 3000000 + index])
+    buf = BytesIO()
+    wb.save(buf)
+    content = buf.getvalue()
+
+    first = import_production_plan_bytes(cur, content, filename="100.xlsx")
+    cur.execute(
+        "UPDATE production_plans SET sort_order=77 WHERE order_number='2000000'"
+    )
+    second = import_production_plan_bytes(cur, content, filename="100.xlsx")
+
+    assert first.created == 100
+    assert second.created == 0
+    assert second.updated == 100
+    assert cur.execute("SELECT COUNT(*) FROM production_plans").fetchone()[0] == 100
+    preserved = cur.execute(
+        "SELECT sort_order FROM production_plans WHERE order_number='2000000'"
+    ).fetchone()
+    assert preserved["sort_order"] == 77
+    conn.close()
+
+
+def test_duplicate_order_numbers_are_skipped_and_database_index_rejects_duplicate():
+    conn = _db()
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["Stanowisko robocze", "Zlecenie", "Artwork Number"])
+    ws.append(["16-D006", "1004481816", "1570599"])
+    ws.append(["16-D008", "1004481816", "1570600"])
+    buf = BytesIO()
+    wb.save(buf)
+
+    cur = conn.cursor()
+    report = import_production_plan_bytes(cur, buf.getvalue(), filename="duplicate.xlsx")
+    assert report.created == 1
+    assert report.duplicates == 1
+    assert report.skipped == 1
+    try:
+        cur.execute(
+            "INSERT INTO production_plans (machine, order_number) VALUES ('D8', '1004481816')"
+        )
+    except sqlite3.IntegrityError:
+        pass
+    else:
+        raise AssertionError("Database index should reject duplicate order numbers")
+    conn.close()
+
+
+def test_in_progress_machine_is_locked_but_excel_data_is_updated():
+    conn = _db()
+    cur = conn.cursor()
+    import_production_plan_bytes(
+        cur, _single_plan_xlsx("16-D008", 1004481816, 1570599), filename="first.xlsx"
+    )
+    cur.execute(
+        "UPDATE production_plans SET status='in_progress', farby_prep_status='ready' "
+        "WHERE order_number='1004481816'"
+    )
+    report = import_production_plan_bytes(
+        cur, _single_plan_xlsx("16-D006", 1004481816, 1570600), filename="second.xlsx"
+    )
+
+    row = cur.execute(
+        "SELECT machine, status, artwork_number, farby_prep_status "
+        "FROM production_plans WHERE order_number='1004481816'"
+    ).fetchone()
+    assert row["machine"] == "D8"
+    assert row["status"] == "in_progress"
+    assert str(row["artwork_number"]) == "1570600"
+    assert row["farby_prep_status"] == "ready"
+    assert report.machine_conflicts == 1
+    assert report.updated == 1
+    conn.close()
+
+
+def test_completed_order_is_preserved_and_not_recreated():
+    conn = _db()
+    cur = conn.cursor()
+    import_production_plan_bytes(
+        cur, _single_plan_xlsx("16-D008", 1004481816, 1570599), filename="first.xlsx"
+    )
+    cur.execute(
+        "UPDATE production_plans SET status='completed' WHERE order_number='1004481816'"
+    )
+    report = import_production_plan_bytes(
+        cur, _single_plan_xlsx("16-D006", 1004481816, 1570600), filename="second.xlsx"
+    )
+    row = cur.execute(
+        "SELECT machine, status, artwork_number FROM production_plans "
+        "WHERE order_number='1004481816'"
+    ).fetchone()
+    assert row["machine"] == "D8"
+    assert row["status"] == "completed"
+    assert str(row["artwork_number"]) == "1570599"
+    assert report.completed_skipped == 1
+    assert cur.execute("SELECT COUNT(*) FROM production_plans").fetchone()[0] == 1
+    conn.close()
+
+
+def test_plan_import_links_lub_by_artwork_from_imported_map():
+    conn = _db()
+    cur = conn.cursor()
+    ensure_lub_schema(cur)
+    cur.execute(
+        """
+        INSERT INTO lub_artwork_map (lub_number, artwork_number, artwork_key)
+        VALUES ('LUB777', '1570599', '1570599')
+        """
+    )
+
+    import_production_plan_bytes(
+        cur,
+        _single_plan_xlsx("16-D006", 1004481816, 1570599, None),
+        filename="plan.xlsx",
+    )
+    row = cur.execute(
+        "SELECT lub_number FROM production_plans WHERE order_number='1004481816'"
+    ).fetchone()
+    assert row["lub_number"] == "LUB777"
     conn.close()

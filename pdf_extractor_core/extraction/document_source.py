@@ -130,10 +130,21 @@ def _badges_in_legend(page: fitz.Page, words: tuple[WordBox, ...]) -> tuple[Badg
             continue
         if not any(_intersects(rect, zone) for zone in zones):
             continue
+        if _overlaps_non_numeric_word(rect, words):
+            continue
         glyph = _glyph_from_drawing(drawing)
         if glyph is not None:
             glyphs.append(glyph)
     return tuple(glyphs)
+
+
+def _overlaps_non_numeric_word(rect: fitz.Rect, words: tuple[WordBox, ...]) -> bool:
+    for word in words:
+        if word.text.strip().isdigit():
+            continue
+        if rect.intersects(fitz.Rect(word.x0, word.y0, word.x1, word.y1)):
+            return True
+    return False
 
 
 def _legend_number_zones(words: tuple[WordBox, ...]) -> tuple[tuple[float, float, float, float], ...]:
