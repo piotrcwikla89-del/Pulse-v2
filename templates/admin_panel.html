@@ -201,71 +201,6 @@
         </div>
     </div>
 
-    <div class="modal fade" id="pdfImportModal" tabindex="-1" aria-hidden="true">
-        <div class="modal-dialog modal-lg modal-dialog-scrollable">
-            <div class="modal-content">
-                <div class="modal-header">
-                    <h5 class="modal-title"><i class="fas fa-file-import"></i> Import PDF</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Zamknij"></button>
-                </div>
-                <div class="modal-body">
-                    <form method="post" action="/admin/upload-pdfs" enctype="multipart/form-data"
-                          class="border rounded p-3 mb-3" id="adminUploadPdfsForm">
-                        <label class="form-label" for="adminPdfFiles">Pliki PDF z komputera</label>
-                        <div class="input-group">
-                            <input type="file" name="files" id="adminPdfFiles" class="form-control"
-                                   accept=".pdf,application/pdf" multiple required>
-                            <button type="submit" class="btn btn-success" id="adminPdfUploadBtn">
-                                <i class="fas fa-upload"></i> Wgraj i skanuj
-                            </button>
-                        </div>
-                        <div class="form-text">Możesz wybrać kilka plików jednocześnie.</div>
-                    </form>
-
-                    <form method="post" action="/admin/planner-scan" class="border rounded p-3 mb-3"
-                          id="adminPlannerScanForm">
-                        <label class="form-label" for="adminPlannerFolder">Skanuj folder na serwerze</label>
-                        <div class="input-group">
-                            <input type="text" name="folder" id="adminPlannerFolder" class="form-control"
-                                   value="{{ planner_pdf_root or '' }}"
-                                   placeholder="Wybierz folder przyciskiem Przeglądaj…" required>
-                            <input type="hidden" name="save_as_root" value="1">
-                            <button type="button" class="btn btn-outline-dark" id="pdfFolderBrowseBtn">
-                                <i class="fas fa-folder-open"></i> Przeglądaj
-                            </button>
-                            <button type="submit" class="btn btn-warning" id="adminPdfScanBtn">
-                                <i class="fas fa-sync"></i> Skanuj folder
-                            </button>
-                        </div>
-                        <div class="form-text">Wykrywa nowe lub zmienione pliki i pozostawia bez zmian już zaimportowane.</div>
-                    </form>
-
-                    <div class="alert alert-light border mb-2" id="pdfModalStatus" role="status" aria-live="polite">
-                        Wybierz pliki albo folder. Oczekujące: <strong id="pdfPendingModal">{{ pdf_ingest.pending if pdf_ingest else 0 }}</strong> ·
-                        gotowe: <strong id="pdfDoneModal">{{ pdf_ingest.done if pdf_ingest else 0 }}</strong> ·
-                        błędy: <strong id="pdfErrorModal">{{ pdf_ingest.error if pdf_ingest else 0 }}</strong>
-                    </div>
-                    <div class="progress" role="progressbar" aria-label="Postęp importu PDF" aria-valuemin="0" aria-valuemax="100">
-                        <div class="progress-bar progress-bar-striped progress-bar-animated" id="pdfImportProgress"
-                             style="width: 0%" aria-valuenow="0"></div>
-                    </div>
-                    <div class="small text-muted mt-2" id="pdfModalMessage"></div>
-                </div>
-                <div class="modal-footer justify-content-between">
-                    <button type="button" class="btn btn-outline-secondary" id="pdfStopAfterBatchBtn" hidden>
-                        Zatrzymaj po tej partii
-                    </button>
-                    <div class="d-flex gap-2 ms-auto">
-                        <button type="button" class="btn btn-outline-primary" id="pdfModalContinueBtn" hidden>
-                            <i class="fas fa-forward"></i> Przetwórz pozostałe
-                        </button>
-                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Zamknij</button>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-
     <div class="card shadow-sm mb-4">
         <div class="card-header bg-success text-white"><i class="fas fa-palette"></i> Wykaz LUB — rodziny kolorystyczne</div>
         <div class="card-body">
@@ -380,6 +315,70 @@
                         {% endfor %}
                     </tbody>
                 </table>
+            </div>
+        </div>
+    </div>
+</div>
+<div class="modal fade" id="pdfImportModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title"><i class="fas fa-file-import"></i> Import PDF</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Zamknij"></button>
+            </div>
+            <div class="modal-body">
+                <form method="post" action="/admin/upload-pdfs" enctype="multipart/form-data"
+                      class="border rounded p-3 mb-3" id="adminUploadPdfsForm">
+                    <label class="form-label" for="adminPdfFiles">Pliki PDF z komputera</label>
+                    <div class="input-group">
+                        <input type="file" name="files" id="adminPdfFiles" class="form-control"
+                               accept=".pdf,application/pdf" multiple required>
+                        <button type="submit" class="btn btn-success" id="adminPdfUploadBtn">
+                            <i class="fas fa-upload"></i> Wgraj i skanuj
+                        </button>
+                    </div>
+                    <div class="form-text">Możesz wybrać kilka plików jednocześnie.</div>
+                </form>
+
+                <form method="post" action="/admin/planner-scan" class="border rounded p-3 mb-3"
+                      id="adminPlannerScanForm">
+                    <label class="form-label" for="adminPlannerFolder">Skanuj folder na serwerze</label>
+                    <div class="input-group">
+                        <input type="text" name="folder" id="adminPlannerFolder" class="form-control"
+                               value="{{ planner_pdf_root or '' }}"
+                               placeholder="Wybierz folder przyciskiem Przeglądaj…" required>
+                        <input type="hidden" name="save_as_root" value="1">
+                        <button type="button" class="btn btn-outline-dark" id="pdfFolderBrowseBtn">
+                            <i class="fas fa-folder-open"></i> Przeglądaj
+                        </button>
+                        <button type="submit" class="btn btn-warning" id="adminPdfScanBtn">
+                            <i class="fas fa-sync"></i> Skanuj folder
+                        </button>
+                    </div>
+                    <div class="form-text">Wykrywa nowe lub zmienione pliki i pozostawia bez zmian już zaimportowane.</div>
+                </form>
+
+                <div class="alert alert-light border mb-2" id="pdfModalStatus" role="status" aria-live="polite">
+                    Wybierz pliki albo folder. Oczekujące: <strong id="pdfPendingModal">{{ pdf_ingest.pending if pdf_ingest else 0 }}</strong> ·
+                    gotowe: <strong id="pdfDoneModal">{{ pdf_ingest.done if pdf_ingest else 0 }}</strong> ·
+                    błędy: <strong id="pdfErrorModal">{{ pdf_ingest.error if pdf_ingest else 0 }}</strong>
+                </div>
+                <div class="progress" role="progressbar" aria-label="Postęp importu PDF" aria-valuemin="0" aria-valuemax="100">
+                    <div class="progress-bar progress-bar-striped progress-bar-animated" id="pdfImportProgress"
+                         style="width: 0%" aria-valuenow="0"></div>
+                </div>
+                <div class="small text-muted mt-2" id="pdfModalMessage"></div>
+            </div>
+            <div class="modal-footer justify-content-between">
+                <button type="button" class="btn btn-outline-secondary" id="pdfStopAfterBatchBtn" hidden>
+                    Zatrzymaj po tej partii
+                </button>
+                <div class="d-flex gap-2 ms-auto">
+                    <button type="button" class="btn btn-outline-primary" id="pdfModalContinueBtn" hidden>
+                        <i class="fas fa-forward"></i> Przetwórz pozostałe
+                    </button>
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Zamknij</button>
+                </div>
             </div>
         </div>
     </div>
