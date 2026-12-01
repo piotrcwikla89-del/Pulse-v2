@@ -7,7 +7,7 @@ import json
 import os
 import sys
 from collections import defaultdict
-from datetime import datetime, date, timedelta
+from datetime import datetime, date, time as dt_time, timedelta
 from urllib.parse import urlencode
 
 from fastapi.responses import HTMLResponse
@@ -59,8 +59,13 @@ def init_jinja_env() -> None:
         env.filters["localdatetime"] = format_local_datetime
         env.filters["lub"] = format_lub_label
 
+        def _json_default(value):
+            if isinstance(value, (datetime, date, dt_time)):
+                return value.isoformat()
+            raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
+
         def _tojson(value):
-            return Markup(json.dumps(value, ensure_ascii=False))
+            return Markup(json.dumps(value, ensure_ascii=False, default=_json_default))
 
         env.filters["tojson"] = _tojson
 

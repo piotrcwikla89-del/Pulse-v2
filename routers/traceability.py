@@ -154,6 +154,7 @@ def _recent_plans(cur, limit: int = 20) -> list[dict]:
         """
         SELECT id, order_number, artwork_number, order_name
         FROM production_plans
+        WHERE status='completed'
         ORDER BY id DESC
         LIMIT ?
         """,

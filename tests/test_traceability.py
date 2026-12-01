@@ -231,30 +231,36 @@ def test_build_traceability_context_finds_plan_and_events(tmp_path):
     assert by_lub_full["plans_count"] >= 1
 
 
-def test_empty_traceability_search_lists_recent_jobs_in_plan_order(tmp_path):
+def test_empty_traceability_search_lists_only_20_most_recent_completed_jobs(tmp_path):
     conn, cur = _setup_traceability_db(tmp_path)
-    for order, artwork, name in (
-        ("ZL-1001", "ART-1", "Pierwsza"),
-        ("ZL-1002", "ART-2", "Druga"),
-        ("ZL-1003", "ART-3", "Trzecia"),
-    ):
+    for index in range(1, 37):
         cur.execute(
             "INSERT INTO production_plans (machine, order_number, artwork_number, order_name, status) "
             "VALUES (?, ?, ?, ?, ?)",
-            ("D1", order, artwork, name, "planned"),
+            (
+                "D1",
+                f"ZL-{index:04}",
+                f"ART-{index}",
+                f"Praca {index}",
+                "planned" if index % 3 == 0 else "completed",
+            ),
+        )
+    for index in range(37, 41):
+        cur.execute(
+            "INSERT INTO production_plans (machine, order_number, artwork_number, order_name, status) "
+            "VALUES (?, ?, ?, ?, ?)",
+            ("D1", f"ZL-{index:04}", f"ART-{index}", f"Praca {index}", "in_progress"),
         )
     conn.commit()
 
     result = router._build_traceability_context(cur, "")
 
-    assert [
-        (plan["order_number"], plan["artwork_number"], plan["order_name"])
-        for plan in result["recent_plans"]
-    ] == [
-        ("ZL-1003", "ART-3", "Trzecia"),
-        ("ZL-1002", "ART-2", "Druga"),
-        ("ZL-1001", "ART-1", "Pierwsza"),
-    ]
+    assert len(result["recent_plans"]) == 20
+    assert [plan["order_number"] for plan in result["recent_plans"]] == [
+        f"ZL-{index:04}"
+        for index in range(36, 0, -1)
+        if index % 3 != 0
+    ][:20]
     assert result["plans"] == []
 
 

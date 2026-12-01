@@ -3,6 +3,7 @@ Router: panel planisty — katalog PDF/kolorów, color matching (informacyjny), 
 """
 from __future__ import annotations
 
+from datetime import date
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
@@ -893,6 +894,9 @@ def _serialize_live_plan(
     excel_fields = parse_plan_fields(_row_get(row, "import_meta"))
     plan_id = int(_row_get(row, "id", 0))
     machine = (_row_get(row, "machine") or "").upper()
+    planned_date = _row_get(row, "planned_date")
+    if isinstance(planned_date, date):
+        planned_date = planned_date.isoformat()
     return {
         "id": plan_id,
         "plan_id": plan_id,
@@ -938,7 +942,7 @@ def _serialize_live_plan(
         "impressions": _row_get(row, "impressions") or "",
         "wbpr_qty": _row_get(row, "wbpr_qty") or "",
         "parent_number": _row_get(row, "parent_number") or "",
-        "planned_date": _row_get(row, "planned_date") or "",
+        "planned_date": planned_date or "",
         "setup_start": _row_get(row, "setup_start") or "",
         "typ": _row_get(row, "typ") or "",
         "customer_name": _row_get(row, "customer_name") or "",
