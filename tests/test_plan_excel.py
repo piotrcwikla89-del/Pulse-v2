@@ -93,10 +93,10 @@ def _xlsx():
             "Zlecenie",
             "Materiał",
             "Status materiału",
-            "Artwork Number",
+            "Opis materiału",
             "Parent",
             "Numer Wzorca",
-            "Opis materiału",
+            "Artwork Number",
             "Foil",
             "Print_360",
             "Web",
@@ -126,10 +126,10 @@ def _xlsx():
             1004481816,
             1570829,
             "X2",
-            1570599,
+            "WDI CONTINENTE ANTICARIE",
             1570598,
             "LUB4250",
-            "WDI CONTINENTE ANTICARIE",
+            1570599,
             None,
             None,
             1102139,
@@ -159,10 +159,10 @@ def _xlsx():
             1004489999,
             1500001,
             "X2",
-            9999999,
-            None,
-            None,
             "NO PDF JOB",
+            None,
+            None,
+            9999999,
             None,
             None,
             None,
@@ -255,6 +255,39 @@ def _single_plan_xlsx(
     buf = BytesIO()
     wb.save(buf)
     return buf.getvalue()
+
+
+def test_full_plan_import_uses_artwork_from_column_j_over_duplicate_header():
+    conn = _db()
+    cur = conn.cursor()
+    wb = Workbook()
+    ws = wb.active
+    headers = [
+        "Stanowisko robocze",
+        "B",
+        "C",
+        "Zlecenie",
+        "E",
+        "F",
+        "Artwork Number",
+        "H",
+        "I",
+        "Artwork ID",
+    ]
+    ws.append(headers)
+    ws.append(["16-D006", None, None, 1004481816, None, None, 9999999, None, None, 1570599])
+
+    buf = BytesIO()
+    wb.save(buf)
+    report = import_production_plan_bytes(cur, buf.getvalue(), filename="plan.xlsx")
+
+    row = cur.execute(
+        "SELECT order_number, artwork_number FROM production_plans WHERE order_number='1004481816'"
+    ).fetchone()
+    assert report.created == 1
+    assert row["order_number"] == "1004481816"
+    assert str(row["artwork_number"]) == "1570599"
+    conn.close()
 
 
 def test_reimport_moves_existing_order_and_keeps_omitted_rows_active():

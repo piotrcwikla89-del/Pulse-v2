@@ -3,6 +3,7 @@ Router: panel admina — zarządzanie użytkownikami, import danych, ustawienia 
 """
 import csv
 import io
+import logging
 import os
 import tempfile
 
@@ -19,6 +20,7 @@ from helpers import (
     get_edit_password,
     render_template,
 )
+from services.planner.cleanup import clear_pdf_imports, clear_queued_plans, remove_files
 from services.planner.fs_browse import normalize_folder_path
 from services.planner.ingest import (
     ingest_status_counts,
@@ -30,6 +32,7 @@ from services.planner.lub_import import import_lub_wykaz_bytes, lub_import_statu
 from services.planner.settings import get_planner_setting, set_planner_setting
 
 router = APIRouter(prefix="/admin")
+logger = logging.getLogger(__name__)
 
 
 def _wants_json(request: Request) -> bool:
@@ -452,6 +455,72 @@ def admin_planner_process_batch(
                 "pending": pending_ingest_count(cur),
                 "busy": False,
             }
+
+
+@router.post("/planner-cleanup")
+def admin_planner_cleanup(
+    action: str = Form(...),
+    confirm: str = Form(...),
+    admin=Depends(require_admin),
+    conn=Depends(get_db),
+):
+    from urllib.parse import quote
+
+    if action not in {"plans", "pdfs"}:
+        return RedirectResponse(
+            "/admin?error=Nieprawid%C5%82owy+zakres+czyszczenia",
+            status_code=303,
+        )
+    if confirm != "1":
+        return RedirectResponse(
+            "/admin?error=Potwierd%C5%BA+czyszczenie",
+            status_code=303,
+        )
+
+    cur = conn.cursor()
+    try:
+        if action == "plans":
+            result = clear_queued_plans(cur)
+            conn.commit()
+            message = (
+                f"Usunięto {result['deleted_plans']} planów oczekujących i "
+                f"{result['deleted_drafts']} otwartych draftów. "
+                f"Zachowano {result['retained_linked_plans']} planów powiązanych z historią."
+            )
+        else:
+            from services.planner.ocr_lock import try_ocr_lock
+
+            with try_ocr_lock(timeout=0.05) as acquired:
+                if not acquired:
+                    return RedirectResponse(
+                        "/admin?error=Trwa+przetwarzanie+PDF%3B+spr%C3%B3buj+ponownie",
+                        status_code=303,
+                    )
+                result = clear_pdf_imports(cur)
+                conn.commit()
+                source_files = remove_files(result["source_paths"], ".pdf")
+                thumbnail_files = remove_files(result["thumbnail_paths"], ".png")
+            file_errors = source_files["errors"] + thumbnail_files["errors"]
+            for error in file_errors:
+                logger.warning("Nie udało się usunąć pliku powiązanego z PDF: %s", error)
+            message = (
+                f"Usunięto {result['deleted_ingest_records']} wpisów PDF i "
+                f"{result['deleted_jobs']} rekordów ekstrakcji; usunięto "
+                f"{source_files['removed']} plików PDF i {thumbnail_files['removed']} miniaturek. "
+                f"Zachowano {result['preserved_excel_jobs']} współdzielonych wpisów z importu Excel."
+            )
+            if file_errors:
+                message += f" Nie udało się usunąć {len(file_errors)} plików."
+            if source_files["missing"]:
+                message += f" Brakujących plików źródłowych: {source_files['missing']}."
+        return RedirectResponse(f"/admin?success={quote(message)}", status_code=303)
+    except Exception as exc:  # noqa: BLE001
+        conn.rollback()
+        logger.exception("Czyszczenie danych planisty nie powiodło się")
+        return RedirectResponse(
+            f"/admin?error={quote('Czyszczenie nieudane: ' + str(exc)[:220])}",
+            status_code=303,
+        )
 
 
 @router.post("/upload-pdfs")

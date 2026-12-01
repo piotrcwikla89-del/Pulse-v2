@@ -19,6 +19,8 @@ except ImportError:  # pragma: no cover
 
 
 _ALL_MACHINES = tuple(PRODUCTION_MACHINES) + tuple(WINDING_MACHINES)
+_ORDER_NUMBER_COLUMN = 3
+_ARTWORK_NUMBER_COLUMN = 9
 
 
 @dataclass
@@ -791,8 +793,18 @@ def _import_sheet(
             return None
 
         workstation = _cell_str(col("stanowisko robocze"))
-        order_number = _cell_str(col("zlecenie"))
-        artwork = _cell_str(col("artwork number", "artwork"))
+        fixed_source_layout = (
+            len(headers) > _ARTWORK_NUMBER_COLUMN
+            and _norm(headers[_ORDER_NUMBER_COLUMN]) == "zlecenie"
+        )
+        order_number = _cell_str(
+            row[_ORDER_NUMBER_COLUMN] if fixed_source_layout else col("zlecenie")
+        )
+        artwork = _cell_str(
+            row[_ARTWORK_NUMBER_COLUMN]
+            if fixed_source_layout
+            else col("artwork number", "artwork")
+        )
 
         if not workstation and not order_number:
             report.comments += 1
