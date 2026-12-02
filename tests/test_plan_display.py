@@ -21,16 +21,20 @@ def test_operator_columns_letters():
     by_letter = {c["letter"]: c["label"] for c in OPERATOR_PLAN_COLUMNS}
     assert by_letter["T"] == "Metry laminatu"
     assert by_letter["W"] == "Ilość sztuk"
+    assert by_letter["J"] == "Nazwa"
 
 
 def test_operator_cells_from_import_meta():
     plan = {
         "order_number": "1004534110",
+        "artwork_number": "1528573",
+        "order_name": "CONTINENTE",
         "import_meta": json.dumps(
             {
                 "fields": [
                     {"label": "Zlecenie", "value": "1004534110"},
-                    {"label": "Artwork Number", "value": "1528573"},
+                    {"label": "Artwork Number", "value": "WRONG-ARTWORK"},
+                    {"label": "Nazwa 1", "value": "WRONG-NAME"},
                     {"label": "Opis materiału", "value": "WDI-TEST"},
                     {"label": "Foil", "value": None},
                     {"label": "Web", "value": 1438690},
@@ -46,7 +50,7 @@ def test_operator_cells_from_import_meta():
     assert set(by_letter) == {"D", "G", "J", "M", "T", "W"}
     assert by_letter["D"] == "1004534110"
     assert by_letter["G"] == "1528573"
-    assert by_letter["J"] == "WDI-TEST"
+    assert by_letter["J"] == "CONTINENTE"
     assert by_letter["M"] == "1438690"
     assert by_letter["T"] == "13958"
     assert by_letter["W"] == "316524"

@@ -837,12 +837,14 @@ def _job_meta_for_plan(
     """Zwraca katalog kolorów, miniaturę i dostępność PDF dla pozycji kolejki."""
 
     from services.planner.color_match import _resolve_plan_colors
+    from services.planner.pdf_resolve import resolve_plan_pdf
 
     cjid, colors = _resolve_plan_colors(cur, plan_row, cache)
     thumb = ""
     count = len(unique_color_map(colors))
     color_details: list[dict] = []
-    pdf_available = False
+    pdf_meta = resolve_plan_pdf(cur, plan_row)
+    pdf_available = bool(pdf_meta and pdf_meta.get("available"))
     if cjid:
         cur.execute(
             "SELECT thumbnail_path, color_count, source_path, source_hash FROM color_jobs WHERE id=?",
@@ -854,8 +856,6 @@ def _job_meta_for_plan(
             stored = int(_row_get(jrow, "color_count", 1) or 0)
             if not count and stored:
                 count = stored
-            source_path = _row_get(jrow, "source_path", 2) or ""
-            pdf_available = bool(source_path and Path(str(source_path)).is_file())
         cur.execute(
             """
             SELECT station_no, color_name, color_code, coverage

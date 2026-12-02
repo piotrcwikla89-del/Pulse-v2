@@ -33,10 +33,35 @@ def resolve_plan_pdf(cur, plan_row) -> dict[str, Any] | None:
     color_job_id = _row_get(plan_row, "color_job_id")
 
     job = None
-    if color_job_id:
+    if artwork:
+        artwork_key = "".join(str(artwork).upper().split())
+        if color_job_id:
+            cur.execute(
+                """
+                SELECT * FROM color_jobs
+                WHERE id=? AND UPPER(REPLACE(COALESCE(artwork_number,''), ' ', ''))=?
+                """,
+                (int(color_job_id), artwork_key),
+            )
+            job = cur.fetchone()
+        if job is None:
+            cur.execute(
+                """
+                SELECT * FROM color_jobs
+                WHERE UPPER(REPLACE(COALESCE(artwork_number,''), ' ', ''))=?
+                ORDER BY id DESC
+                LIMIT 2
+                """,
+                (artwork_key,),
+            )
+            matches = cur.fetchall()
+            if len(matches) != 1:
+                return None
+            job = matches[0]
+    elif color_job_id:
         cur.execute("SELECT * FROM color_jobs WHERE id=?", (int(color_job_id),))
         job = cur.fetchone()
-    if job is None and order_number:
+    elif order_number:
         cur.execute(
             """
             SELECT * FROM color_jobs
@@ -47,22 +72,40 @@ def resolve_plan_pdf(cur, plan_row) -> dict[str, Any] | None:
             (order_number,),
         )
         job = cur.fetchone()
-    if job is None and artwork:
-        cur.execute(
-            """
-            SELECT * FROM color_jobs
-            WHERE artwork_number=? OR source_path LIKE ?
-            ORDER BY id DESC LIMIT 1
-            """,
-            (artwork, f"%{artwork}%"),
-        )
-        job = cur.fetchone()
     if job is None:
         return None
 
     source = _row_get(job, "source_path") or ""
     path = Path(str(source)) if source else None
-    available = bool(path and path.is_file())
+    available = bool(path and path.is_file() and path.stat().st_size > 0)
+    if path and not available:
+        job_id = _row_get(job, "id", 0)
+        cur.execute(
+            """
+            SELECT id, file_name FROM pdf_ingest_files
+            WHERE file_path=? OR color_job_id=?
+            ORDER BY CASE WHEN file_path=? THEN 0 ELSE 1 END, id DESC
+            LIMIT 1
+            """,
+            (str(path), job_id, str(path)),
+        )
+        ingest = cur.fetchone()
+        if ingest:
+            from services.planner.pdf_blobs import materialize_pdf
+
+            ingest_id = int(_row_get(ingest, "id", 0))
+            file_name = _row_get(ingest, "file_name", 1)
+            try:
+                path = materialize_pdf(
+                    cur,
+                    ingest_id=ingest_id,
+                    file_path=str(path),
+                    file_name=str(file_name) if file_name else None,
+                )
+            except FileNotFoundError:
+                available = False
+            else:
+                available = True
     return {
         "plan_id": int(plan_id) if plan_id is not None else None,
         "color_job_id": int(_row_get(job, "id", 0)),

@@ -11,7 +11,7 @@ from services.planner.plan_excel import parse_plan_fields
 OPERATOR_PLAN_COLUMNS: tuple[dict[str, str], ...] = (
     {"letter": "D", "label": "Zlecenie", "field": "order_number", "excel": "Zlecenie"},
     {"letter": "G", "label": "Artwork", "field": "artwork_number", "excel": "Artwork Number"},
-    {"letter": "J", "label": "Opis materiału", "field": "order_name", "excel": "Opis materiału"},
+    {"letter": "J", "label": "Nazwa", "field": "order_name", "excel": "Nazwa 1"},
     {"letter": "M", "label": "Web", "field": "web", "excel": "Web"},
     {"letter": "T", "label": "Metry laminatu", "field": "raw_web_used", "excel": "Raw Web Used"},
     {"letter": "W", "label": "Ilość sztuk", "field": "wbpr_qty", "excel": "WBPR order qty UN"},
@@ -48,7 +48,11 @@ def operator_cells(plan: Any) -> list[dict[str, str]]:
     excel = excel_map_from_plan(plan)
     cells: list[dict[str, str]] = []
     for col in OPERATOR_PLAN_COLUMNS:
-        value = _row_get(plan, col["field"]) if col["field"] in ("order_number", "artwork_number") else None
+        value = (
+            _row_get(plan, col["field"])
+            if col["field"] in ("order_number", "artwork_number", "order_name")
+            else None
+        )
         if value in (None, ""):
             value = excel.get(col["excel"])
         if value in (None, ""):

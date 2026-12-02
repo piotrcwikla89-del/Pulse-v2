@@ -115,7 +115,40 @@ def _load_job_colors(cur, job_id: int) -> list[str]:
 
 
 def _resolve_plan_colors(cur, plan_row, cache: dict[int, list[str]]) -> tuple[int | None, list[str]]:
-    """Kolory pracy z kolejki: color_job_id albo dopasowanie po order_number."""
+    """Kolory pracy z kolejki: najpierw jednoznaczny artwork, potem color_job_id/order."""
+
+    artwork = (_row_get(plan_row, "artwork_number") or "").strip()
+    if artwork:
+        artwork_key = "".join(artwork.upper().split())
+        color_job_id = _row_get(plan_row, "color_job_id")
+        matched = None
+        if color_job_id is not None:
+            cur.execute(
+                """
+                SELECT id FROM color_jobs
+                WHERE id=? AND UPPER(REPLACE(COALESCE(artwork_number,''), ' ', ''))=?
+                """,
+                (int(color_job_id), artwork_key),
+            )
+            matched = cur.fetchone()
+        if matched is None:
+            cur.execute(
+                """
+                SELECT id FROM color_jobs
+                WHERE UPPER(REPLACE(COALESCE(artwork_number,''), ' ', ''))=?
+                ORDER BY id DESC
+                LIMIT 2
+                """,
+                (artwork_key,),
+            )
+            matches = cur.fetchall()
+            if len(matches) != 1:
+                return None, []
+            matched = matches[0]
+        jid = int(_row_get(matched, "id", 0))
+        if jid not in cache:
+            cache[jid] = _load_job_colors(cur, jid)
+        return jid, cache[jid]
 
     color_job_id = _row_get(plan_row, "color_job_id")
     if color_job_id is not None:
