@@ -349,13 +349,15 @@ def _extract_and_store(cur, path: Path, *, ingest_file_path: str | None = None) 
     seps = list(result.separations or ())
     # Nazwa pliku (plate/SAP) ma pierwszeństwo — bardziej uniwersalne niż OCR treści.
     from pdf_extractor_core.services.filenames import filename_order_hint
-    from services.planner.job_link import infer_artwork_number
+    from services.planner.job_link import artwork_from_filename, infer_artwork_number
 
     file_hint, file_rev = filename_order_hint(path.name)
-    order_number = file_hint or result.order_number or result.filename_order_hint or path.stem
+    order_number = result.order_number
+    if file_hint and str(order_number or "").strip() == file_hint:
+        order_number = None
     order_name = result.job_name or path.stem
-    artwork = infer_artwork_number(
-        order_number=str(order_number),
+    artwork = artwork_from_filename(path.name) or infer_artwork_number(
+        order_number=str(order_number) if order_number else None,
         order_name=str(order_name) if order_name else None,
         filename=path.name,
         document_revision=result.document_revision or file_rev,
@@ -381,7 +383,7 @@ def _extract_and_store(cur, path: Path, *, ingest_file_path: str | None = None) 
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
-            str(order_number),
+            str(order_number) if order_number else None,
             artwork,
             None,
             str(order_name),

@@ -33,6 +33,17 @@ def normalize_key(value: str | None) -> str:
     return re.sub(r"\s+", "", str(value).strip().upper())
 
 
+def artwork_from_filename(filename: str | None) -> str | None:
+    """Numer artworku z nazwy PDF zaimportowanego do planisty."""
+
+    if not filename:
+        return None
+    from pdf_extractor_core.services.filenames import filename_order_hint
+
+    artwork, _revision = filename_order_hint(filename)
+    return artwork
+
+
 def keys_from_text(*parts: str | None) -> list[str]:
     """Kandydaci do wiązania: pełne numery + tokeny artwork z nazwy/ścieżki."""
 
@@ -206,6 +217,7 @@ def _resolve_plan_color_job(
 def link_production_plans(cur) -> dict[str, int]:
     """Łączy plany z jednoznacznym PDF-em po artwork lub numerze zlecenia."""
 
+    backfill_all_artworks(cur)
     _ensure_pdf_match_status(cur)
     cur.execute(
         """
@@ -228,6 +240,13 @@ def link_production_plans(cur) -> dict[str, int]:
             artwork_number=artwork,
             order_number=onum,
         )
+        if not job_id and resolved_status == "missing" and existing is not None:
+            # Keep an explicit link created by the importer when strict identifiers
+            # cannot reproduce its filename/path-based match.
+            cur.execute("SELECT id FROM color_jobs WHERE id=?", (int(existing),))
+            if cur.fetchone():
+                job_id = int(existing)
+                resolved_status = "matched"
         if not job_id:
             if existing is not None or match_status != resolved_status:
                 cur.execute(
@@ -265,7 +284,7 @@ def link_production_plans(cur) -> dict[str, int]:
 
 
 def enrich_job_identifiers(cur, job_id: int) -> None:
-    """Uzupełnia artwork_number dla istniejącego color_job na podstawie nazwy/ścieżki."""
+    """Uzupełnia artwork_number z nazwy PDF, z ekstrakcji jako fallback."""
 
     cur.execute(
         "SELECT order_number, artwork_number, order_name, source_path FROM color_jobs WHERE id=?",
@@ -274,19 +293,27 @@ def enrich_job_identifiers(cur, job_id: int) -> None:
     row = cur.fetchone()
     if not row:
         return
-    if _row_get(row, "artwork_number"):
-        return
-    art = infer_artwork_number(
-        order_number=_row_get(row, "order_number"),
-        order_name=_row_get(row, "order_name"),
-        filename=_row_get(row, "source_path"),
-    )
-    if art:
+    existing = _row_get(row, "artwork_number")
+    art = artwork_from_filename(_row_get(row, "source_path"))
+    if not art and not existing:
+        art = infer_artwork_number(
+            order_number=_row_get(row, "order_number"),
+            order_name=_row_get(row, "order_name"),
+            filename=_row_get(row, "source_path"),
+        )
+    if art and art != existing:
         cur.execute("UPDATE color_jobs SET artwork_number=? WHERE id=?", (art, int(job_id)))
 
 
 def backfill_all_artworks(cur) -> int:
-    cur.execute("SELECT id FROM color_jobs WHERE artwork_number IS NULL OR artwork_number=''")
+    cur.execute(
+        """
+        SELECT id FROM color_jobs
+        WHERE COALESCE(source_path, '') != ''
+           OR artwork_number IS NULL
+           OR artwork_number=''
+        """
+    )
     ids = [int(_row_get(r, "id", 0)) for r in cur.fetchall()]
     for jid in ids:
         enrich_job_identifiers(cur, jid)

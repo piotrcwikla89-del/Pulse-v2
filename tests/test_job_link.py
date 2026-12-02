@@ -60,7 +60,7 @@ def test_find_and_link_plans():
     )
     cur.execute(
         "INSERT INTO color_jobs (id, order_number, artwork_number, order_name, source_path, color_count) "
-        "VALUES (1, '1527701', '21441456', 'JOB', 'C:/pdf/1527701.pdf', 8)"
+        "VALUES (1, '1527701', '21441456', 'JOB', 'C:/pdf/21441456.pdf', 8)"
     )
     cur.execute(
         "INSERT INTO production_plans (id, machine, order_number, artwork_number, order_name, status, color_job_id) "
@@ -77,6 +77,96 @@ def test_find_and_link_plans():
     assert int(row["color_job_id"]) == 1
     assert row["artwork_number"] == "21441456"
     assert row["order_name"] == "pending name"
+    assert row["pdf_match_status"] == "matched"
+    conn.close()
+
+
+def test_link_uses_artwork_from_pdf_filename():
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    cur = conn.cursor()
+    cur.executescript(
+        """
+        CREATE TABLE color_jobs (
+            id INTEGER PRIMARY KEY,
+            order_number TEXT,
+            artwork_number TEXT,
+            order_name TEXT,
+            source_path TEXT,
+            color_count INTEGER DEFAULT 0
+        );
+        CREATE TABLE production_plans (
+            id INTEGER PRIMARY KEY,
+            machine TEXT,
+            order_number TEXT,
+            artwork_number TEXT,
+            order_name TEXT,
+            status TEXT,
+            color_job_id INTEGER
+        );
+        INSERT INTO color_jobs
+            (id, order_number, artwork_number, order_name, source_path, color_count)
+        VALUES (1, '1527701', NULL, 'JOB', 'C:/pdf/21441456.pdf', 8);
+        INSERT INTO production_plans
+            (id, machine, order_number, artwork_number, status, color_job_id)
+        VALUES (10, 'D8', 'ERP-1527701', '21441456', 'planned', NULL);
+        """
+    )
+
+    report = link_production_plans(cur)
+    job = cur.execute(
+        "SELECT artwork_number FROM color_jobs WHERE id=1"
+    ).fetchone()
+    plan = cur.execute(
+        "SELECT color_job_id, pdf_match_status FROM production_plans WHERE id=10"
+    ).fetchone()
+
+    assert job["artwork_number"] == "21441456"
+    assert report["linked"] == 1
+    assert plan["color_job_id"] == 1
+    assert plan["pdf_match_status"] == "matched"
+    conn.close()
+
+
+def test_link_preserves_existing_filename_match_when_identifiers_are_not_exact():
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    cur = conn.cursor()
+    cur.executescript(
+        """
+        CREATE TABLE color_jobs (
+            id INTEGER PRIMARY KEY,
+            order_number TEXT,
+            artwork_number TEXT,
+            order_name TEXT,
+            source_path TEXT,
+            color_count INTEGER DEFAULT 0
+        );
+        CREATE TABLE production_plans (
+            id INTEGER PRIMARY KEY,
+            machine TEXT,
+            order_number TEXT,
+            artwork_number TEXT,
+            order_name TEXT,
+            status TEXT,
+            color_job_id INTEGER
+        );
+        INSERT INTO color_jobs
+            (id, order_number, artwork_number, order_name, source_path, color_count)
+        VALUES (1, 'ERP-1527701', NULL, 'JOB', 'C:/pdf/1527701_art.pdf', 8);
+        INSERT INTO production_plans
+            (id, machine, order_number, artwork_number, status, color_job_id)
+        VALUES (10, 'D8', '1527701', '21441456', 'planned', 1);
+        """
+    )
+
+    report = link_production_plans(cur)
+    row = cur.execute(
+        "SELECT color_job_id, pdf_match_status FROM production_plans WHERE id=10"
+    ).fetchone()
+
+    assert report["checked"] == 1
+    assert row["color_job_id"] == 1
     assert row["pdf_match_status"] == "matched"
     conn.close()
 
