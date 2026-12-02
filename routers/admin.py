@@ -15,7 +15,6 @@ from db_compat import INTEGRITY_ERRORS
 from dependencies import get_db, require_admin
 from helpers import (
     NOTIFICATION_EVENT_LABELS,
-    PRODUCTION_MACHINES,
     dodaj_operacje,
     get_edit_password,
     render_template,
@@ -617,54 +616,46 @@ def import_plany(
     admin=Depends(require_admin),
     conn=Depends(get_db),
 ):
-    try:
-        content = plik.file.read().decode("utf-8")
-        reader = csv.DictReader(io.StringIO(content))
-        cur = conn.cursor()
-        count = 0
-        skipped = 0
-        seen_orders = set()
-        for row in reader:
-            machine = (row.get("machine") or row.get("maszyna") or "").upper()
-            order_number = (row.get("order_number") or row.get("numer_zlecenia") or "").strip()
-            artwork_number = row.get("artwork_number") or row.get("numer_artwork")
-            lub_number = row.get("lub_number") or row.get("numer_lub")
-            order_name = row.get("order_name") or row.get("nazwa_zlecenia")
-            laminate = row.get("laminate") or row.get("laminat")
-            meters = row.get("meters") or row.get("ilosc_metrow") or 0
-            pieces = row.get("pieces") or row.get("ilosc_sztuk") or 0
-            planned_date = row.get("planned_date") or row.get("data_planowana")
-            if machine not in PRODUCTION_MACHINES or not order_number:
-                continue
-            if order_number in seen_orders:
-                skipped += 1
-                continue
-            try:
-                meters_val = int(meters)
-                pieces_val = int(pieces)
-            except ValueError:
-                continue
-            seen_orders.add(order_number)
-            cur.execute(
-                "SELECT 1 FROM production_plans WHERE TRIM(order_number)=? LIMIT 1",
-                (order_number,),
-            )
-            if cur.fetchone():
-                skipped += 1
-                continue
-            cur.execute(
-                """INSERT INTO production_plans (machine, order_number, artwork_number, lub_number, order_name, laminate, meters, pieces, planned_date, status, assortment_prep_status)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'planned', 'pending')""",
-                (machine, order_number, artwork_number, lub_number, order_name, laminate, meters_val, pieces_val, planned_date),
-            )
-            count += 1
-        conn.commit()
+    from urllib.parse import quote
+
+    filename = plik.filename or ""
+    if not filename.lower().endswith((".xlsx", ".xlsm")):
         return RedirectResponse(
-            f"/admin?success=Zaimportowano+{count}+planów;+pominięto+{skipped}+duplikatów",
+            f"/admin?error={quote('Wymagany plik Excel .xlsx lub .xlsm')}",
             status_code=303,
         )
-    except Exception as e:
-        return RedirectResponse(f"/admin?error=Błąd+importu+planów:+{str(e)}", status_code=303)
+
+    try:
+        content = plik.file.read()
+        cur = conn.cursor()
+        from services.planner.plan_excel import import_production_plan_bytes
+
+        report = import_production_plan_bytes(
+            cur,
+            content,
+            filename=filename,
+            imported_by=admin.get("username"),
+        )
+        if report.errors and not report.rows_read:
+            conn.rollback()
+            return RedirectResponse(
+                f"/admin?error={quote(report.errors[0])}",
+                status_code=303,
+            )
+        conn.commit()
+        return RedirectResponse(
+            f"/admin?success={quote(report.as_text())}",
+            status_code=303,
+        )
+    except Exception as exc:  # noqa: BLE001
+        try:
+            conn.rollback()
+        except Exception:  # noqa: BLE001
+            pass
+        return RedirectResponse(
+            f"/admin?error={quote('Błąd importu planów: ' + str(exc)[:220])}",
+            status_code=303,
+        )
 
 
 @router.post("/import_lub_wykaz")
