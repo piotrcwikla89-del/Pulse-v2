@@ -211,6 +211,89 @@
         </div>
     </div>
 
+    <div class="card shadow-sm mb-4" id="imported-pdfs">
+        <div class="card-header bg-secondary text-white">
+            <i class="fas fa-file-pdf"></i> Zaimportowane PDF-y i ekstrakcje
+        </div>
+        <div class="card-body">
+            <p class="small text-muted">
+                Importy PDF (strona {{ pdf_page }}). Artwork zapisany tutaj jest używany przy ponownym dopasowaniu
+                planów; dopasowanie po artwork wymaga jednoznacznego rekordu PDF.
+            </p>
+            {% if pdf_imports %}
+            <div class="table-responsive">
+                <table class="table table-sm table-striped align-middle">
+                    <thead>
+                        <tr>
+                            <th>PDF</th>
+                            <th>Import / ekstrakcja</th>
+                            <th>Odczytane dane</th>
+                            <th>Podgląd i artwork</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for pdf in pdf_imports %}
+                        <tr>
+                            <td>
+                                <strong>{{ pdf.file_name }}</strong>
+                                {% if pdf.order_name %}<br><span class="small text-muted">{{ pdf.order_name }}</span>{% endif %}
+                            </td>
+                            <td>
+                                {{ pdf.ingest_status }}
+                                {% if pdf.extraction_status %}
+                                <br><span class="small">Ekstrakcja: {{ pdf.extraction_status }} · {{ pdf.color_count or 0 }} kolorów</span>
+                                {% endif %}
+                                {% if pdf.last_error %}<br><span class="small text-danger">{{ pdf.last_error }}</span>{% endif %}
+                            </td>
+                            <td class="small">
+                                Zlecenie: <code>{{ pdf.order_number or '—' }}</code><br>
+                                Artwork: <code>{{ pdf.artwork_number or '—' }}</code>
+                                {% if pdf.extraction_method %}<br>Metoda: {{ pdf.extraction_method }}{% endif %}
+                            </td>
+                            <td>
+                                <a class="btn btn-sm btn-outline-secondary mb-1"
+                                   href="/admin/planner-pdf/{{ pdf.ingest_id }}" target="_blank" rel="noopener">
+                                    <i class="fas fa-eye"></i> Otwórz PDF
+                                </a>
+                                {% if pdf.color_job_id %}
+                                <form method="post" action="/admin/planner-assign-artwork" class="d-flex gap-1">
+                                    <input type="hidden" name="ingest_id" value="{{ pdf.ingest_id }}">
+                                    <input type="text" name="artwork_number" class="form-control form-control-sm"
+                                           value="{{ pdf.artwork_number or '' }}" placeholder="Numer artwork"
+                                           aria-label="Numer artwork dla {{ pdf.file_name }}">
+                                    <button type="submit" class="btn btn-sm btn-primary" title="Zapisz i dopasuj plany">
+                                        Zapisz
+                                    </button>
+                                </form>
+                                {% else %}
+                                <span class="small text-muted">Przypisanie dostępne po ekstrakcji.</span>
+                                {% endif %}
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <p class="text-muted mb-0">Brak zaimportowanych PDF-ów.</p>
+            {% endif %}
+            {% if pdf_page > 1 or pdf_imports_has_next %}
+            <nav class="d-flex justify-content-between mt-3" aria-label="Strony importów PDF">
+                {% if pdf_page > 1 %}
+                <a class="btn btn-sm btn-outline-secondary" href="/admin?pdf_page={{ pdf_page - 1 }}#imported-pdfs">
+                    Nowsze
+                </a>
+                {% else %}<span></span>{% endif %}
+                {% if pdf_imports_has_next %}
+                <a class="btn btn-sm btn-outline-secondary" href="/admin?pdf_page={{ pdf_page + 1 }}#imported-pdfs">
+                    Starsze
+                </a>
+                {% endif %}
+            </nav>
+            {% endif %}
+        </div>
+    </div>
+
     <div class="card shadow-sm mb-4 border-danger">
         <div class="card-header bg-danger text-white"><i class="fas fa-trash-alt"></i> Czyszczenie danych planisty</div>
         <div class="card-body">

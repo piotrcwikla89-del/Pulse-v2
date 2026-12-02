@@ -7,8 +7,8 @@ import logging
 import os
 import tempfile
 
-from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from starlette.requests import Request
 
 from db_compat import INTEGRITY_ERRORS
@@ -61,6 +61,7 @@ def admin_panel(
     admin=Depends(require_admin),
     error: str = Query(None),
     success: str = Query(None),
+    pdf_page: int = Query(1, ge=1),
     conn=Depends(get_db),
 ):
     cur = conn.cursor()
@@ -98,6 +99,23 @@ def admin_panel(
                 continue
     except Exception:  # noqa: BLE001
         pdf_errors = []
+    pdf_page_size = 100
+    cur.execute(
+        """
+        SELECT i.id AS ingest_id, i.file_name, i.status AS ingest_status,
+               i.last_error, i.processed_at, i.color_job_id,
+               j.order_number, j.artwork_number, j.order_name, j.color_count,
+               j.extraction_status, j.extraction_method, j.thumbnail_path
+        FROM pdf_ingest_files i
+        LEFT JOIN color_jobs j ON j.id = i.color_job_id
+        ORDER BY i.id DESC
+        LIMIT ? OFFSET ?
+        """,
+        (pdf_page_size + 1, (pdf_page - 1) * pdf_page_size),
+    )
+    pdf_imports = cur.fetchall()
+    pdf_imports_has_next = len(pdf_imports) > pdf_page_size
+    pdf_imports = pdf_imports[:pdf_page_size]
     context = {
         "users": users,
         "shifts": shifts,
@@ -110,12 +128,124 @@ def admin_panel(
         "lub_status": lub_import_status(cur),
         "pdf_ingest": ingest_status_counts(cur),
         "pdf_errors": pdf_errors,
+        "pdf_imports": pdf_imports,
+        "pdf_page": pdf_page,
+        "pdf_imports_has_next": pdf_imports_has_next,
     }
     if error:
         context["error"] = error
     if success:
         context["success"] = success
     return render_template("admin_panel.html", context)
+
+
+@router.get("/planner-pdf/{ingest_id}")
+def admin_planner_pdf(
+    ingest_id: int,
+    admin=Depends(require_admin),
+    conn=Depends(get_db),
+):
+    """Udostępnia PDF z lokalnego dysku lub blobu tylko administratorowi."""
+
+    from services.planner.pdf_blobs import materialize_pdf
+
+    cur = conn.cursor()
+    cur.execute(
+        "SELECT file_path, file_name FROM pdf_ingest_files WHERE id=?",
+        (ingest_id,),
+    )
+    row = cur.fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Nie znaleziono importu PDF")
+    file_path = row["file_path"] if hasattr(row, "keys") else row[0]
+    file_name = row["file_name"] if hasattr(row, "keys") else row[1]
+    try:
+        path = materialize_pdf(
+            cur,
+            ingest_id=ingest_id,
+            file_path=str(file_path),
+            file_name=str(file_name) if file_name else None,
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Plik PDF jest niedostępny") from exc
+    response = FileResponse(
+        path,
+        media_type="application/pdf",
+        filename=os.path.basename(str(file_name or path.name)),
+        content_disposition_type="inline",
+    )
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
+@router.post("/planner-assign-artwork")
+def admin_planner_assign_artwork(
+    ingest_id: int = Form(...),
+    artwork_number: str = Form(""),
+    admin=Depends(require_admin),
+    conn=Depends(get_db),
+):
+    """Ręcznie zapisuje artwork PDF i odświeża powiązania z planami."""
+
+    from urllib.parse import quote
+
+    cur = conn.cursor()
+    try:
+        cur.execute(
+            """
+            SELECT i.color_job_id, j.id AS existing_job_id
+            FROM pdf_ingest_files i
+            LEFT JOIN color_jobs j ON j.id = i.color_job_id
+            WHERE i.id=?
+            """,
+            (ingest_id,),
+        )
+        row = cur.fetchone()
+        if not row:
+            return RedirectResponse(
+                "/admin?error=Nie+znaleziono+importu+PDF",
+                status_code=303,
+            )
+        job_id = row["color_job_id"] if hasattr(row, "keys") else row[0]
+        if not job_id:
+            return RedirectResponse(
+                "/admin?error=Ten+PDF+nie+ma+jeszcze+wyniku+ekstrakcji",
+                status_code=303,
+            )
+        existing_job_id = (
+            row["existing_job_id"] if hasattr(row, "keys") else row[1]
+        )
+        if not existing_job_id:
+            return RedirectResponse(
+                "/admin?error=Nie+znaleziono+rekordu+ekstrakcji+PDF",
+                status_code=303,
+            )
+        artwork = artwork_number.strip() or None
+        cur.execute(
+            """
+            UPDATE color_jobs
+            SET artwork_number=?, updated_at=CURRENT_TIMESTAMP
+            WHERE id=?
+            """,
+            (artwork, int(job_id)),
+        )
+        from services.planner.job_link import link_production_plans
+
+        report = link_production_plans(cur)
+        conn.commit()
+        message = (
+            f"Zapisano artwork PDF; powiązano {report['linked']} planów "
+            f"(sprawdzono {report['checked']})."
+        )
+        return RedirectResponse(f"/admin?success={quote(message)}", status_code=303)
+    except Exception as exc:  # noqa: BLE001
+        conn.rollback()
+        logger.exception("Nie udało się przypisać numeru artwork do PDF")
+        return RedirectResponse(
+            f"/admin?error={quote('Przypisanie artwork nieudane: ' + str(exc)[:200])}",
+            status_code=303,
+        )
 
 
 @router.post("/add_operator")
