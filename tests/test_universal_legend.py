@@ -106,6 +106,45 @@ def test_score_prefers_legend_page():
     assert score_legend_words(legend) > score_legend_words(other)
 
 
+def test_universal_legend_does_not_attach_product_text_or_ocr_gibberish_to_stations():
+    words = (
+        _w("3", 20, 100, w=10),
+        _w("Cyan", 45, 100),
+        _w("4", 20, 130, w=10),
+        _w("Magenta", 45, 130),
+        _w("6", 20, 160, w=10),
+        _w("TBBAMAIIRNDPROTFRESH 75ML`—`", 45, 160, w=190),
+        _w("9", 20, 190, w=10),
+        _w("DEATD", 45, 190),
+    )
+
+    rows = parse_flexo_legend(words).separations
+
+    assert [(row.separation_number, row.color_name) for row in rows] == [
+        ("3", "Cyan"),
+        ("4", "Magenta"),
+    ]
+
+
+def test_universal_legend_keeps_plausible_custom_spot_names():
+    words = (
+        _w("1", 20, 100, w=10),
+        _w("Copper", 45, 100),
+        _w("2", 20, 130, w=10),
+        _w("Cyan", 45, 130),
+        _w("3", 20, 160, w=10),
+        _w("Bronze", 45, 160),
+    )
+
+    rows = parse_flexo_legend(words).separations
+
+    assert [(row.separation_number, row.color_name) for row in rows] == [
+        ("1", "Copper"),
+        ("2", "Cyan"),
+        ("3", "Bronze"),
+    ]
+
+
 def test_layout_shift_still_works():
     """Te same dane przesunięte w X/Y — bez sztywnych progów 330/360."""
 

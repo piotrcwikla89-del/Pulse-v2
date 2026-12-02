@@ -22,6 +22,7 @@ from pdf_extractor_core.extraction.profiles.flexo_spec import (
     ParsedSeparation,
     _FLEXMAR_LABEL_NOISE,
     _NOISE_NAMES,
+    _looks_like_freeform_color_name,
     _join_color_name,
     _lines,
     _usable_color_name,
@@ -55,6 +56,7 @@ _UNIVERSAL_COLORISH = re.compile(
 _MAX_STATION = 24
 _Y_TOL = 14.0
 _NAME_RIGHT_MAX = 160.0
+_NAME_START_MAX = 80.0
 _NAME_GAP = 18.0
 
 
@@ -166,9 +168,8 @@ def _universal_usable_name(color_name: str) -> bool:
         return False
     if _UNIVERSAL_COLORISH.search(cleaned):
         return True
-    # Spot / niestandardowa nazwa przy stacji: ≥3 litery, nie sam numer zamówienia.
-    letters = sum(1 for char in cleaned if char.isalpha())
-    return letters >= 3 and not ORDER_NUMBER_PATTERN.fullmatch(cleaned)
+    # Niezidentyfikowane nazwy spotowe akceptuj tylko jako wiarygodne nazwy, nie fragment OCR.
+    return not ORDER_NUMBER_PATTERN.fullmatch(cleaned) and _looks_like_freeform_color_name(cleaned)
 
 
 def _collect_stations(
@@ -288,6 +289,8 @@ def _name_for_station(
         return []
 
     ordered = sorted(right, key=lambda item: item.x0)
+    if ordered[0].x0 - station.x1 > _NAME_START_MAX:
+        return []
     selected: list[WordBox] = []
     for word in ordered:
         token = word.text.strip()

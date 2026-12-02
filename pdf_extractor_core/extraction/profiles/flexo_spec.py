@@ -104,6 +104,7 @@ _FLEXMAR_LABEL_NOISE = re.compile(
     re.IGNORECASE,
 )
 _FLEXMAR_COLOR_MIN_X = 360.0
+_PACKAGE_SIZE = re.compile(r"\d+(?:[.,]\d+)?\s*(?:ml|cl|l|g|kg|mm|cm)\b", re.IGNORECASE)
 _SCREEN_TOKEN_GAP = 28.0
 _NAME_GAP = 16.0
 _NAME_TO_SCREEN_GAP = 55.0
@@ -346,7 +347,7 @@ def _separations(words: tuple[WordBox, ...], numbers: tuple[BadgeNumber, ...]) -
     def _rank(rows: list[ParsedSeparation]) -> tuple[int, int, int]:
         numbered = sum(1 for row in rows if row.separation_number)
         colorish = sum(1 for row in rows if _COLORISH_NAME.search(row.color_name))
-        return (len(rows), numbered, colorish)
+        return (colorish, numbered, len(rows))
 
     best = max(candidates, key=_rank)
     return tuple(_column_then_row(_dedupe_color_rows(best)))
@@ -688,8 +689,7 @@ def _flexmar_separations(words: tuple[WordBox, ...]) -> list[ParsedSeparation]:
                 continue
             # WarmGray2 / spoty klientów — nie wymagaj sztywnego prefiksu P/CMYK.
             if not _COLORISH_NAME.search(color_name):
-                letters = sum(1 for char in color_name if char.isalpha())
-                if letters < 3:
+                if not _looks_like_freeform_color_name(color_name):
                     continue
             if _FLEXMAR_LABEL_NOISE.search(color_name):
                 continue
@@ -843,6 +843,18 @@ def _usable_color_name(color_name: str) -> bool:
         return True
     letters = sum(1 for char in cleaned if char.isalpha())
     return letters >= 2
+
+
+def _looks_like_freeform_color_name(color_name: str) -> bool:
+    """Keep plausible custom spot names, but reject OCR fragments and product-size text."""
+
+    cleaned = " ".join(color_name.split())
+    letters = [char.lower() for char in cleaned if char.isalpha()]
+    return (
+        3 <= len(letters) <= 22
+        and any(char in "aeiouy" for char in letters)
+        and not _PACKAGE_SIZE.search(cleaned)
+    )
 
 
 def _is_ocr_garbage_name(name_words: list[WordBox], color_name: str) -> bool:

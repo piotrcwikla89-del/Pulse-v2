@@ -10,7 +10,7 @@ from pdf_extractor_core.extraction.profiles.flexo_spec import screen_anchors
 from pdf_extractor_core.extraction.profiles.universal_legend import score_legend_words
 from pdf_extractor_core.extraction.word_box import WordBox
 
-_MAX_PAGES_SCAN = 12
+_MAX_PAGES_SCAN = 24
 
 
 class PdfOpenError(Exception):
@@ -56,7 +56,7 @@ def read_document(path: Path, *, preferred_page: int | None = None) -> DocumentT
         document.close()
 
 
-def iter_legend_page_candidates(path: Path, *, limit: int = 4) -> list[int]:
+def iter_legend_page_candidates(path: Path, *, limit: int = 8) -> list[int]:
     """Zwraca indeksy stron od najbardziej prawdopodobnej legendy."""
 
     try:

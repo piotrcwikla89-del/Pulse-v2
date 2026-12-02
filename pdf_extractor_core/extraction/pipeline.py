@@ -17,6 +17,8 @@ from pdf_extractor_core.services.filenames import filename_order_hint
 from pdf_extractor_core.validation.validator import validate_extraction
 from pdf_extractor_core.version import CORE_VERSION, RESULT_CONTRACT_VERSION
 
+_MAX_OCR_PAGES = 8
+
 
 def extract_document(
     path: Path,
@@ -33,7 +35,7 @@ def extract_document(
     hint, revision = filename_order_hint(path.name)
 
     try:
-        candidates = iter_legend_page_candidates(path, limit=4)
+        candidates = iter_legend_page_candidates(path, limit=_MAX_OCR_PAGES)
     except Exception:  # noqa: BLE001
         candidates = [0]
 
@@ -89,15 +91,12 @@ def extract_document(
         options.on_stage("OCR: start (skan)…")
 
     # Skan bez warstwy tekstowej: score stron po tekście nic nie mówi — OCR kilku stron.
-    ocr_pages = list(candidates)
     total_pages = page_count or text_result.page_count or 1
-    for index in range(min(total_pages, 5)):
-        if index not in ocr_pages:
-            ocr_pages.append(index)
+    ocr_pages = _ocr_page_candidates(candidates, total_pages)
 
     best_ocr: ExtractionResult | None = None
     last_ocr_fail: ExtractionResult | None = None
-    for ocr_page in ocr_pages[:5]:
+    for ocr_page in ocr_pages:
         if options.on_stage is not None:
             options.on_stage(f"OCR: strona {ocr_page + 1}…")
         ocr_result = _ocr_result(
@@ -120,6 +119,24 @@ def extract_document(
             last_ocr_fail = ocr_result
 
     return _prefer_result(text_result, best_ocr or last_ocr_fail or text_result)
+
+
+def _ocr_page_candidates(candidates: list[int], page_count: int) -> list[int]:
+    """Always scan the first two pages, then likely legends and other early pages."""
+
+    preferred = [index for index in range(min(page_count, 2))]
+    preferred.extend(
+        int(index)
+        for index in candidates
+        if 0 <= int(index) < page_count
+    )
+    ordered = list(
+        dict.fromkeys(preferred)
+    )
+    for index in range(min(page_count, _MAX_OCR_PAGES)):
+        if index not in ordered:
+            ordered.append(index)
+    return ordered[:_MAX_OCR_PAGES]
 
 
 def _text_result(path, document, file_hash, file_size, hint, revision, legend, *, page_index: int) -> ExtractionResult:
