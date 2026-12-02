@@ -238,6 +238,7 @@ def _match_entry(
         "order_name": order_name,
         "status": status,
         "color_job_id": linked_job_id,
+        "colors": list(other_colors),
         "match": None,
     }
     if linked_job_id == int(selected_job_id):
@@ -321,9 +322,13 @@ def match_selected_against_queues(
                 )
             drafts_out[machine] = items
 
-    from services.planner.changeover import placement_suggestions
+    from services.planner.changeover import (
+        changeover_placement_suggestions,
+        placement_suggestions,
+    )
 
     hints = placement_suggestions(machines_out)
+    changeover_hints = changeover_placement_suggestions(selected_colors, machines_out)
     return {
         "ok": True,
         "selected": {
@@ -337,6 +342,7 @@ def match_selected_against_queues(
         "machines": machines_out,
         "drafts": drafts_out,
         "placement_hints": hints,
+        "changeover_hints": changeover_hints,
         "thresholds": {
             "high": MATCH_THRESHOLD_HIGH,
             "mid": MATCH_THRESHOLD_MID,

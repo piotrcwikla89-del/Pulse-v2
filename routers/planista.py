@@ -3,6 +3,7 @@ Router: panel planisty — katalog PDF/kolorów, color matching (informacyjny), 
 """
 from __future__ import annotations
 
+import json
 from datetime import date
 from pathlib import Path
 
@@ -306,7 +307,7 @@ def planista_panel(
     cache: dict = {}
     for m in PRODUCTION_MACHINES:
         for item in draft_items.get(m) or []:
-            cjid, cols, thumb, count, _color_details, _pdf_available = _job_meta_for_plan(
+            cjid, cols, thumb, count, _color_details, _pdf_available, _preview_page = _job_meta_for_plan(
                 cur, item, cache
             )
             draft_enriched[m].append({
@@ -833,7 +834,7 @@ async def planista_pool_restore(
 
 def _job_meta_for_plan(
     cur, plan_row, cache: dict
-) -> tuple[int | None, list[str], str, int, list[dict], bool]:
+) -> tuple[int | None, list[str], str, int, list[dict], bool, int]:
     """Zwraca katalog kolorów, miniaturę i dostępność PDF dla pozycji kolejki."""
 
     from services.planner.color_match import _resolve_plan_colors
@@ -843,11 +844,12 @@ def _job_meta_for_plan(
     thumb = ""
     count = len(unique_color_map(colors))
     color_details: list[dict] = []
+    preview_page = 0
     pdf_meta = resolve_plan_pdf(cur, plan_row)
     pdf_available = bool(pdf_meta and pdf_meta.get("available"))
     if cjid:
         cur.execute(
-            "SELECT thumbnail_path, color_count, source_path, source_hash FROM color_jobs WHERE id=?",
+            "SELECT thumbnail_path, color_count, source_path, source_hash, raw_meta FROM color_jobs WHERE id=?",
             (int(cjid),),
         )
         jrow = cur.fetchone()
@@ -856,6 +858,13 @@ def _job_meta_for_plan(
             stored = int(_row_get(jrow, "color_count", 1) or 0)
             if not count and stored:
                 count = stored
+            raw_meta = _row_get(jrow, "raw_meta", 4) or ""
+            try:
+                result_meta = json.loads(raw_meta)
+                if isinstance(result_meta, dict):
+                    preview_page = max(0, int(result_meta.get("page_index", 0)))
+            except (TypeError, ValueError):
+                preview_page = 0
         cur.execute(
             """
             SELECT station_no, color_name, color_code, coverage
@@ -874,7 +883,7 @@ def _job_meta_for_plan(
                     "coverage": _row_get(color, "coverage", 3),
                 }
             )
-    return cjid, colors, thumb, count, color_details, pdf_available
+    return cjid, colors, thumb, count, color_details, pdf_available, preview_page
 
 
 def _serialize_live_plan(
@@ -886,6 +895,7 @@ def _serialize_live_plan(
     color_job_id=None,
     color_details=None,
     pdf_available=False,
+    preview_page=0,
 ) -> dict:
     from services.planner.plan_excel import parse_plan_fields
 
@@ -926,6 +936,12 @@ def _serialize_live_plan(
             if pdf_available and machine
             else ""
         ),
+        "pdf_preview_url": (
+            f"/maszyna/{machine.lower()}/job/{plan_id}/pdf/page/{int(preview_page) + 1}"
+            if pdf_available and machine
+            else ""
+        ),
+        "pdf_preview_page": int(preview_page) + 1,
         "excel_fields": excel_fields,
         "excel_map": {str(f.get("label")): f.get("value") for f in excel_fields},
         "material_number": _row_get(row, "material_number") or "",
@@ -955,7 +971,7 @@ def _serialize_queues_enriched(cur, queues: dict[str, list]) -> dict[str, list]:
     for machine, rows in queues.items():
         items = []
         for row in rows:
-            cjid, colors, thumb, count, color_details, pdf_available = _job_meta_for_plan(
+            cjid, colors, thumb, count, color_details, pdf_available, preview_page = _job_meta_for_plan(
                 cur, row, cache
             )
             items.append(
@@ -967,6 +983,7 @@ def _serialize_queues_enriched(cur, queues: dict[str, list]) -> dict[str, list]:
                     color_job_id=cjid,
                     color_details=color_details,
                     pdf_available=pdf_available,
+                    preview_page=preview_page,
                 )
             )
         out[machine] = items
@@ -1040,8 +1057,6 @@ def _load_history(cur) -> dict:
 
 def _plan_column_labels(cur, queues: dict[str, list] | None = None) -> list[str]:
     """Nagłówki kolumn Excela (bez stanowiska) — z ustawień lub z pierwszego planu."""
-
-    import json
 
     from services.planner.settings import get_planner_setting
 

@@ -42,7 +42,8 @@ def test_live_queue_pdf_preview_uses_artwork_and_materializes_ingest_blob(
             source_path TEXT,
             source_hash TEXT,
             thumbnail_path TEXT,
-            color_count INTEGER DEFAULT 0
+            color_count INTEGER DEFAULT 0,
+            raw_meta TEXT
         );
         CREATE TABLE color_separations (
             id INTEGER PRIMARY KEY,
@@ -69,10 +70,10 @@ def test_live_queue_pdf_preview_uses_artwork_and_materializes_ingest_blob(
     cur.execute(
         """
         INSERT INTO color_jobs
-            (id, order_number, artwork_number, source_path, color_count)
-        VALUES (1, 'PDF-ORDER', 'ART-42', ?, 1)
+            (id, order_number, artwork_number, source_path, color_count, raw_meta)
+        VALUES (1, 'PDF-ORDER', 'ART-42', ?, 1, ?)
         """,
-        (str(missing_path),),
+        (str(missing_path), '{"page_index": 1}'),
     )
     cur.execute(
         """
@@ -104,6 +105,8 @@ def test_live_queue_pdf_preview_uses_artwork_and_materializes_ingest_blob(
     assert plan["color_job_id"] == 1
     assert plan["pdf_available"] is True
     assert plan["pdf_url"] == "/maszyna/d6/job/12/pdf"
+    assert plan["pdf_preview_url"] == "/maszyna/d6/job/12/pdf/page/2"
+    assert plan["pdf_preview_page"] == 2
     assert plan["pdf_match_status"] == "matched"
     cur.execute("SELECT file_blob, file_name FROM pdf_ingest_files WHERE id=7")
     ingest = cur.fetchone()

@@ -52,6 +52,7 @@ def changeover_between(
     stay = cmp["shared_count"]
     leave = len(cmp["only_selected"])
     add = len(cmp["only_other"])
+    shared_label = _shared_color_label(stay)
     return {
         "ok": True,
         "message": "",
@@ -61,7 +62,7 @@ def changeover_between(
         "shared": cmp["shared"],
         "only_prev": cmp["only_selected"],
         "only_next": cmp["only_other"],
-        "label": f"{stay} pozostaje | {add} do zmiany",
+        "label": f"{shared_label} · {add} do wymiany",
     }
 
 
@@ -130,3 +131,109 @@ def placement_suggestions(
 
     hints.sort(key=lambda h: (-h["similarity_percent"], h["machine"]))
     return hints
+
+
+def changeover_placement_suggestions(
+    selected_colors: Sequence[str],
+    match_machines: dict[str, list[dict[str, Any]]],
+) -> list[dict[str, Any]]:
+    """Wskazuje najlepszą pozycję pracy na każdej maszynie wg kosztu zmian farb."""
+
+    selected = list(unique_color_map(selected_colors).values())
+    if not selected:
+        return []
+
+    suggestions: list[dict[str, Any]] = []
+    for machine, entries in (match_machines or {}).items():
+        original_colors = [list(entry.get("colors") or []) for entry in entries]
+        queue = [
+            entry
+            for entry in entries
+            if not (entry.get("match") or {}).get("same_job")
+        ]
+        if not queue and not entries:
+            continue
+        queue_colors = [list(entry.get("colors") or []) for entry in queue]
+        queue_cost = _queue_change_cost(queue_colors)
+        if queue_cost is None:
+            continue
+        current_cost = _queue_change_cost(original_colors)
+        if current_cost is None:
+            continue
+        already_in_queue = len(queue) != len(entries)
+        append_cost = _transition_cost(queue_colors[-1], selected) if queue_colors else 0
+        baseline_cost = (
+            current_cost
+            if already_in_queue
+            else (queue_cost + append_cost if append_cost is not None else None)
+        )
+        if baseline_cost is None:
+            continue
+
+        candidates: list[dict[str, Any]] = []
+        for index in range(len(queue) + 1):
+            previous = queue_colors[index - 1] if index else None
+            following = queue_colors[index] if index < len(queue_colors) else None
+            removed_cost = (
+                _transition_cost(previous, following)
+                if previous is not None and following is not None
+                else 0
+            )
+            previous_cost = _transition_cost(previous, selected) if previous is not None else 0
+            following_cost = _transition_cost(selected, following) if following is not None else 0
+            if removed_cost is None or previous_cost is None or following_cost is None:
+                continue
+            total_cost = queue_cost - removed_cost + previous_cost + following_cost
+            next_entry = queue[index] if index < len(queue) else None
+            candidates.append(
+                {
+                    "machine": machine,
+                    "position": index + 1,
+                    "before_order_number": (next_entry or {}).get("order_number") or "",
+                    "before_plan_id": (next_entry or {}).get("plan_id"),
+                    "changeover_cost": total_cost,
+                    "changeover_delta": total_cost - baseline_cost,
+                    "already_in_queue": already_in_queue,
+                }
+            )
+
+        if candidates:
+            # On ties, append at the end to avoid disturbing the existing sequence.
+            best = min(candidates, key=lambda item: (item["changeover_cost"], -item["position"]))
+            suggestions.append(best)
+
+    suggestions.sort(
+        key=lambda item: (
+            item["changeover_delta"],
+            item["changeover_cost"],
+            item["machine"],
+        )
+    )
+    return suggestions
+
+
+def _queue_change_cost(colors: Sequence[Sequence[str]]) -> int | None:
+    total = 0
+    for previous, following in zip(colors, colors[1:]):
+        cost = _transition_cost(previous, following)
+        if cost is None:
+            return None
+        total += cost
+    return total
+
+
+def _transition_cost(previous: Sequence[str], following: Sequence[str]) -> int | None:
+    transition = changeover_between(previous, following)
+    if not transition["ok"]:
+        return None
+    return int(transition["add_count"])
+
+
+def _shared_color_label(count: int) -> str:
+    last_two = count % 100
+    last = count % 10
+    if count == 1:
+        return "1 kolor zostaje"
+    if 2 <= last <= 4 and not 12 <= last_two <= 14:
+        return f"{count} kolory zostają"
+    return f"{count} kolorów zostaje"

@@ -359,7 +359,8 @@
         .operator-preview .panel-h { padding:.65rem .8rem; }
         .operator-preview .panel-h h2 { font-size:.94rem; }
         .pdf-frame-wrap { position:relative; flex:1; min-height:0; background:#edf2f7; }
-        .pdf-frame-wrap iframe { border:0; width:100%; height:100%; min-height:190px; background:#fff; }
+        .pdf-frame-wrap .selected-pdf-page { display:block; width:100%; height:100%; object-fit:contain; background:#fff; cursor:zoom-in; }
+        .pdf-frame-wrap .selected-pdf-page[hidden] { display:none; }
         .pdf-empty {
             position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
             padding:1rem; color:var(--pulse-muted); text-align:center;
@@ -398,6 +399,7 @@
         .operator-color-name { min-width:0; overflow-wrap:anywhere; }
         .operator-color-code { color:#526579; font-size:.68rem; white-space:nowrap; }
         .operator-hints { overflow:auto; max-height:190px; }
+        .operator-changeover-hints { overflow:auto; max-height:140px; }
         .operator-hints .similarity-suggestion { cursor:pointer; }
         .operator-hints .similarity-suggestion:hover { background:#f6f9fc; }
         .operator-match-status { font-size:.7rem; color:var(--pulse-muted); margin-top:.5rem; }
@@ -416,6 +418,19 @@
         }
         .operator-queue-scroll { overflow:auto; min-height:0; padding:.5rem; }
         .operator-queue-list { display:flex; flex-direction:column; gap:.4rem; min-height:24px; }
+        .operator-changeover {
+            margin:-.15rem .3rem .05rem; padding:.3rem .45rem; border-left:2px solid #9bb6d1;
+            color:var(--pulse-muted); font-size:.68rem; line-height:1.3;
+        }
+        .operator-changeover button {
+            border:0; background:transparent; color:var(--pulse-blue); text-decoration:underline;
+            font-size:inherit; padding:0; cursor:pointer;
+        }
+        .operator-changeover-details {
+            display:none; margin-top:.2rem; padding:.3rem; background:#fff;
+            border:1px dashed var(--pulse-border); border-radius:6px;
+        }
+        .operator-changeover-details.open { display:block; }
         .operator-job-card {
             display:grid; grid-template-columns:24px 56px minmax(0,1fr); gap:.5rem; align-items:center;
             border:1px solid var(--pulse-border); border-left:3px solid var(--machine-accent);
@@ -523,12 +538,12 @@
                             </div>
                             <div class="d-flex gap-1">
                                 <button type="button" class="btn btn-outline-secondary btn-sm" id="selectedPdfFit" disabled>Dopasuj</button>
-                                <a class="btn btn-outline-primary btn-sm d-none" id="selectedPdfOpen" target="_blank" rel="noopener">Pełny podgląd</a>
+                                <a class="btn btn-outline-primary btn-sm d-none" id="selectedPdfOpen" target="_blank" rel="noopener">Otwórz stronę</a>
                             </div>
                         </div>
                         <div class="pdf-frame-wrap">
-                            <div class="pdf-empty" id="selectedPdfEmpty">Wybierz pracę, aby wyświetlić powiązany wielostronicowy PDF.</div>
-                            <iframe id="selectedPdfFrame" title="Podgląd PDF wybranego zlecenia" hidden></iframe>
+                            <div class="pdf-empty" id="selectedPdfEmpty">Wybierz pracę, aby zobaczyć stronę z tabelą kolorów i pełnym wzorem.</div>
+                            <img class="selected-pdf-page" id="selectedPdfPage" alt="Strona PDF z tabelą kolorów i pełnym wzorem" hidden>
                         </div>
                     </section>
 
@@ -565,6 +580,11 @@
                             <div class="operator-colors" id="operatorColors">
                                 <span class="matcher-empty">Wybierz pracę, aby zobaczyć wykaz kolorów.</span>
                             </div>
+                            <div class="small fw-semibold mt-3 mb-1">Proponowane miejsce · mniej przezbrojeń</div>
+                            <div class="small text-muted mb-1">Szacunek na podstawie kolorów w kolejce; nie uwzględnia bieżącego ustawienia maszyny.</div>
+                            <div class="operator-changeover-hints" id="operatorChangeoverHints">
+                                <span class="text-muted small">Wybierz pracę, aby obliczyć propozycje.</span>
+                            </div>
                             <div class="small fw-semibold mt-3 mb-1">Podobne prace w kolejkach</div>
                             <div class="operator-hints" id="operatorPlacementHints">
                                 <span class="text-muted small">Brak wybranej pracy.</span>
@@ -577,6 +597,7 @@
                 <div class="operator-queues" id="operatorQueues" aria-label="Kolejki maszyn drukarskich">
                     {% for m in machines %}
                     {% set rows = queues.get(m, []) %}
+                    {% set cos = changeovers.get(m, []) %}
                     <section class="panel operator-machine" data-machine="{{ m }}" data-machine-index="{{ loop.index0 }}">
                         <div class="panel-h">
                             <div>
@@ -631,6 +652,22 @@
                                         {% endif %}
                                     </span>
                                 </div>
+                                {% if not loop.last %}
+                                {% set co = cos[loop.index0] if loop.index0 < cos|length else none %}
+                                <div class="operator-changeover">
+                                    {% if co and co.ok %}
+                                    ↓ {{ co.label }}
+                                    <button type="button" data-toggle-co>szczegóły</button>
+                                    <div class="operator-changeover-details" data-co-details>
+                                        Wspólne: {{ (co.shared or [])|join(', ') or '—' }} ·
+                                        Schodzące: {{ (co.only_prev or [])|join(', ') or '—' }} ·
+                                        Do dodania: {{ (co.only_next or [])|join(', ') or '—' }}
+                                    </div>
+                                    {% else %}
+                                    ↓ {{ co.message if co else 'Brak danych kolorystycznych' }}
+                                    {% endif %}
+                                </div>
+                                {% endif %}
                                 {% else %}
                                 <div class="operator-empty">Brak aktywnych zleceń</div>
                                 {% endfor %}
@@ -854,7 +891,7 @@
                                         <tr class="plan-co-row" data-changeover data-from="{{ row.id }}" data-machine="{{ m }}">
                                             <td colspan="{{ 4 + (plan_columns|length) + 2 }}">
                                                 {% if co and co.ok %}
-                                                ↓ {{ co.shared_count }} wspólnych · {{ co.add_count }} do zmiany
+                                                ↓ {{ co.label }}
                                                 <button type="button" class="btn btn-link btn-sm py-0 px-1" data-toggle-co>szczegóły</button>
                                                 <span class="changeover-details" data-co-details style="display:none">
                                                     Wspólne: {{ (co.shared or [])|join(', ') or '—' }} ·
@@ -1136,6 +1173,7 @@
   const operatorEls = {
     colors: document.getElementById('operatorColors'),
     colorCount: document.getElementById('operatorColorCount'),
+    changeoverHints: document.getElementById('operatorChangeoverHints'),
     placementHints: document.getElementById('operatorPlacementHints'),
     matchStatus: document.getElementById('operatorMatchStatus'),
     orderTitle: document.getElementById('selectedOrderTitle'),
@@ -1145,7 +1183,7 @@
     excelDetails: document.getElementById('selectedExcelDetails'),
     excelSummary: document.getElementById('selectedExcelSummary'),
     excelFields: document.getElementById('selectedExcelFields'),
-    pdfFrame: document.getElementById('selectedPdfFrame'),
+    pdfPage: document.getElementById('selectedPdfPage'),
     pdfEmpty: document.getElementById('selectedPdfEmpty'),
     pdfMeta: document.getElementById('selectedPdfMeta'),
     pdfFit: document.getElementById('selectedPdfFit'),
@@ -1419,20 +1457,23 @@
   }
 
   function renderSelectedPdf(row) {
-    const url = row && row.pdf_available ? (row.pdf_url || '') : '';
-    const currentUrl = operatorEls.pdfFrame.dataset.pdfUrl || '';
+    const url = row && row.pdf_available ? (row.pdf_preview_url || '') : '';
+    const currentUrl = operatorEls.pdfPage.dataset.pdfUrl || '';
     if (url !== currentUrl) {
-      operatorEls.pdfFrame.dataset.pdfUrl = url;
-      operatorEls.pdfFrame.src = url ? `${url}#page=1&zoom=page-width` : 'about:blank';
+      operatorEls.pdfPage.dataset.pdfUrl = url;
+      if (url) operatorEls.pdfPage.src = url;
+      else operatorEls.pdfPage.removeAttribute('src');
     }
-    operatorEls.pdfFrame.hidden = !url;
+    operatorEls.pdfPage.hidden = !url;
     operatorEls.pdfEmpty.hidden = Boolean(url);
     operatorEls.pdfEmpty.textContent = row
       ? (url ? '' : (row.pdf_match_status === 'ambiguous'
         ? 'PDF nie został jednoznacznie dopasowany do tej pracy.'
         : 'Brak dostępnego PDF dla wybranej pracy.'))
-      : 'Wybierz pracę, aby wyświetlić powiązany wielostronicowy PDF.';
-    operatorEls.pdfMeta.textContent = url ? `Zlecenie ${row.order_number || '—'} · nawigacja stron w czytniku PDF` : (row ? 'Podgląd niedostępny' : 'Wybierz zlecenie z kolejki');
+      : 'Wybierz pracę, aby zobaczyć stronę z tabelą kolorów i pełnym wzorem.';
+    operatorEls.pdfMeta.textContent = url
+      ? `Zlecenie ${row.order_number || '—'} · strona ${row.pdf_preview_page || 1} — kolory i pełny wzór`
+      : (row ? 'Podgląd niedostępny' : 'Wybierz zlecenie z kolejki');
     operatorEls.pdfFit.disabled = !url;
     operatorEls.pdfOpen.classList.toggle('d-none', !url);
     if (url) operatorEls.pdfOpen.href = url;
@@ -1584,6 +1625,21 @@
     }
   }
 
+  function operatorChangeoverHtml(co) {
+    if (!co || !co.ok) {
+      return `<div class="operator-changeover">↓ ${escapeHtml(co?.message || 'Brak danych kolorystycznych')}</div>`;
+    }
+    return `<div class="operator-changeover">
+      ↓ ${escapeHtml(co.label || `${co.shared_count} kolorów zostaje · ${co.add_count} do wymiany`)}
+      <button type="button" data-toggle-co>szczegóły</button>
+      <div class="operator-changeover-details" data-co-details>
+        Wspólne: ${escapeHtml((co.shared || []).join(', ') || '—')} ·
+        Schodzące: ${escapeHtml((co.only_prev || []).join(', ') || '—')} ·
+        Do dodania: ${escapeHtml((co.only_next || []).join(', ') || '—')}
+      </div>
+    </div>`;
+  }
+
   function renderOperatorQueues(payload) {
     let matchReloaded = false;
     operatorPlans.clear();
@@ -1591,6 +1647,7 @@
       const list = document.getElementById(`operator-live-${machine}`);
       if (!list) return;
       const rows = payload.machines?.[machine] || [];
+      const changeovers = payload.changeovers?.[machine] || [];
       const panel = list.closest('.operator-machine');
       const count = panel && panel.querySelector('[data-queue-count]');
       if (count) count.textContent = String(rows.length);
@@ -1599,7 +1656,10 @@
         operatorPlans.set(String(row.id), row);
       });
       list.innerHTML = rows.length
-        ? rows.map((row, index) => renderOperatorQueueCard(row, index + 1)).join('')
+        ? rows.map((row, index) =>
+          renderOperatorQueueCard(row, index + 1) +
+          (index < rows.length - 1 ? operatorChangeoverHtml(changeovers[index]) : '')
+        ).join('')
         : '<div class="operator-empty">Brak aktywnych zleceń</div>';
       bindSortableList(list);
       if (panel) panel.dataset.machineIndex = String(machineIndex);
@@ -1654,7 +1714,7 @@
     }
     return `<tr class="plan-co-row" data-changeover data-machine="${escapeHtml(machine || '')}">
       <td colspan="${span}">
-        ↓ ${co.shared_count} wspólnych · ${co.add_count} do zmiany
+        ↓ ${escapeHtml(co.label || `${co.shared_count} kolorów zostaje · ${co.add_count} do wymiany`)}
         <button type="button" class="btn btn-link btn-sm py-0 px-1" data-toggle-co>szczegóły</button>
         <span class="changeover-details" data-co-details style="display:none">
           Wspólne: ${escapeHtml((co.shared || []).join(', ') || '—')} ·
@@ -1926,6 +1986,34 @@
     if (operatorEls.placementHints) operatorEls.placementHints.innerHTML = markup;
   }
 
+  function renderChangeoverPlacementHints(hints) {
+    if (!operatorEls.changeoverHints) return;
+    if (!hints || !hints.length) {
+      operatorEls.changeoverHints.innerHTML =
+        '<span class="text-muted small">Brak propozycji — kolejka pusta lub brakuje danych kolorystycznych.</span>';
+      return;
+    }
+    operatorEls.changeoverHints.innerHTML = hints.map(h => {
+      const delta = Number(h.changeover_delta) || 0;
+      const baseline = h.already_in_queue ? 'obecnego układu' : 'wstawienia na końcu kolejki';
+      const changeLabel = delta < 0
+        ? `o ${Math.abs(delta)} mniej zmian niż przy ${baseline}`
+        : (delta > 0 ? `o ${delta} więcej zmian niż przy ${baseline}` : `tyle samo zmian co przy ${baseline}`);
+      const action = h.already_in_queue ? 'Przenieś do pozycji' : 'Wstaw na pozycję';
+      const before = h.before_order_number
+        ? `przed ${escapeHtml(h.before_order_number)}`
+        : 'na końcu kolejki';
+      return `<div class="similarity-suggestion" data-machine="${escapeHtml(h.machine)}">
+        <div class="d-flex justify-content-between align-items-center gap-2">
+          <span class="similarity-machine">${escapeHtml(h.machine)}</span>
+          <span class="small text-muted">${Number(h.changeover_cost)} zmian w kolejce</span>
+        </div>
+        <div class="small">${action} ${Number(h.position)} · ${before}</div>
+        <div class="small text-success">${changeLabel}</div>
+      </div>`;
+    }).join('');
+  }
+
   function clearMatchSelectionClasses() {
     document.querySelectorAll('.job-tile.selected, .q-row.match-anchor, .draft-item.match-anchor')
       .forEach(el => el.classList.remove('selected', 'match-anchor'));
@@ -1985,6 +2073,7 @@
       els.matchStatus.textContent = 'Brak powiązania z katalogiem kolorów.';
       operatorEls.matchStatus.textContent = 'Brak powiązania z katalogiem kolorów.';
       renderPlacementHints([]);
+      renderChangeoverPlacementHints([]);
       return;
     }
     let data;
@@ -2001,12 +2090,14 @@
       els.matchStatus.textContent = `Nie udało się pobrać podobieństw: ${message}`;
       operatorEls.matchStatus.textContent = `Nie udało się pobrać podobieństw: ${message}`;
       renderPlacementHints([]);
+      renderChangeoverPlacementHints([]);
       return;
     }
     if (!data?.ok) {
       els.matchStatus.textContent = data?.error || 'Brak danych dopasowania.';
       operatorEls.matchStatus.textContent = data?.error || 'Brak danych dopasowania.';
       renderPlacementHints([]);
+      renderChangeoverPlacementHints([]);
       return;
     }
     anchor = {
@@ -2024,7 +2115,8 @@
     }
     applyQueueMatches(data);
     renderPlacementHints(data.placement_hints || []);
-    const statusText = `Źródło: ${source.kind}. Sugestie porządkują kandydatów według podobieństwa; kolejność planu pozostaje bez zmian.`;
+    renderChangeoverPlacementHints(data.changeover_hints || []);
+    const statusText = `Źródło: ${source.kind}. Sugestie nie zmieniają kolejki automatycznie.`;
     els.matchStatus.textContent = statusText;
     operatorEls.matchStatus.textContent = statusText;
   }
@@ -2239,8 +2331,24 @@
     if (plan) renderSelectedPlan(plan, { compareColors: true });
   });
   operatorEls.pdfFit?.addEventListener('click', () => {
-    const url = operatorEls.pdfFrame.dataset.pdfUrl;
-    if (url) operatorEls.pdfFrame.src = `${url}#page=1&zoom=page-width`;
+    const url = operatorEls.pdfPage.dataset.pdfUrl;
+    if (url) {
+      operatorEls.pdfPage.style.width = '100%';
+      operatorEls.pdfPage.style.height = '100%';
+      operatorEls.pdfPage.style.objectFit = 'contain';
+    }
+  });
+  operatorEls.pdfPage?.addEventListener('click', () => {
+    if (operatorEls.pdfPage.src) openLightbox(operatorEls.pdfPage.src);
+  });
+  document.getElementById('operatorQueues')?.addEventListener('click', e => {
+    const button = e.target.closest('[data-toggle-co]');
+    if (!button) return;
+    const details = button.parentElement?.querySelector('[data-co-details]');
+    if (!details) return;
+    const open = !details.classList.contains('open');
+    details.classList.toggle('open', open);
+    button.textContent = open ? 'ukryj' : 'szczegóły';
   });
 
   // Restore modal

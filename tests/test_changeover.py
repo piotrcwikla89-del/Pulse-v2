@@ -7,7 +7,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from services.planner.changeover import changeover_between, changeovers_for_queue, placement_suggestions
+from services.planner.changeover import (
+    changeover_between,
+    changeover_placement_suggestions,
+    changeovers_for_queue,
+    placement_suggestions,
+)
 
 
 def test_changeover_counts():
@@ -19,6 +24,7 @@ def test_changeover_counts():
     assert r["remove_count"] == 2  # Yellow, Black
     assert r["add_count"] == 2  # White, Gold
     assert "Cyan" in r["shared"]
+    assert r["label"] == "2 kolory zostają · 2 do wymiany"
 
 
 def test_changeover_missing_data():
@@ -54,3 +60,27 @@ def test_placement_suggestions_picks_best_similarity_per_machine():
     assert hints[0]["machine"] == "D6"
     assert hints[0]["position"] == 3
     assert hints[0]["similarity_percent"] == 60
+
+
+def test_changeover_placement_suggestions_prefers_position_with_fewer_changes():
+    queues = {
+        "D6": [
+            {"position": 0, "plan_id": 1, "order_number": "A", "colors": ["A"], "match": {}},
+            {"position": 1, "plan_id": 2, "order_number": "B", "colors": ["B"], "match": {}},
+        ],
+    }
+
+    hints = changeover_placement_suggestions(["A", "B"], queues)
+
+    assert len(hints) == 1
+    assert hints[0]["machine"] == "D6"
+    assert hints[0]["position"] == 2
+    assert hints[0]["changeover_delta"] == -1
+
+
+def test_changeover_placement_suggestions_skips_incomplete_queue_color_data():
+    hints = changeover_placement_suggestions(
+        ["Cyan"],
+        {"D6": [{"position": 0, "colors": [], "match": {}}]},
+    )
+    assert hints == []
