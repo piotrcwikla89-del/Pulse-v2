@@ -126,10 +126,10 @@ def _xlsx():
             1004481816,
             1570829,
             "X2",
-            "WDI CONTINENTE ANTICARIE",
+            1570599,
             1570598,
             "LUB4250",
-            1570599,
+            "CONTINENTE",
             None,
             None,
             1102139,
@@ -159,10 +159,10 @@ def _xlsx():
             1004489999,
             1500001,
             "X2",
-            "NO PDF JOB",
-            None,
-            None,
             9999999,
+            None,
+            None,
+            "NO PDF JOB",
             None,
             None,
             None,
@@ -257,7 +257,7 @@ def _single_plan_xlsx(
     return buf.getvalue()
 
 
-def test_full_plan_import_uses_artwork_from_column_j_over_duplicate_header():
+def test_full_plan_import_uses_order_d_artwork_g_and_name_j_and_links_by_artwork():
     conn = _db()
     cur = conn.cursor()
     wb = Workbook()
@@ -267,26 +267,31 @@ def test_full_plan_import_uses_artwork_from_column_j_over_duplicate_header():
         "B",
         "C",
         "Zlecenie",
-        "E",
+        "Materiał",
         "F",
         "Artwork Number",
         "H",
         "I",
-        "Artwork ID",
+        "Nazwa",
     ]
     ws.append(headers)
-    ws.append(["16-D006", None, None, 1004481816, None, None, 9999999, None, None, 1570599])
+    ws.append(["16-D006", None, None, 1004481816, 1570829, None, 1570599, None, None, "CONTINENTE"])
 
     buf = BytesIO()
     wb.save(buf)
     report = import_production_plan_bytes(cur, buf.getvalue(), filename="plan.xlsx")
 
     row = cur.execute(
-        "SELECT order_number, artwork_number FROM production_plans WHERE order_number='1004481816'"
+        "SELECT order_number, artwork_number, order_name, material_number, color_job_id "
+        "FROM production_plans WHERE order_number='1004481816'"
     ).fetchone()
     assert report.created == 1
+    assert report.linked_pdf == 1
     assert row["order_number"] == "1004481816"
     assert str(row["artwork_number"]) == "1570599"
+    assert row["order_name"] == "CONTINENTE"
+    assert row["material_number"] == "1570829"
+    assert row["color_job_id"] == 1
     conn.close()
 
 

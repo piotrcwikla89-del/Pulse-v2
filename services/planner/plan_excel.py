@@ -20,7 +20,8 @@ except ImportError:  # pragma: no cover
 
 _ALL_MACHINES = tuple(PRODUCTION_MACHINES) + tuple(WINDING_MACHINES)
 _ORDER_NUMBER_COLUMN = 3
-_ARTWORK_NUMBER_COLUMN = 9
+_ARTWORK_NUMBER_COLUMN = 6
+_ORDER_NAME_COLUMN = 9
 
 
 @dataclass
@@ -794,7 +795,7 @@ def _import_sheet(
 
         workstation = _cell_str(col("stanowisko robocze"))
         fixed_source_layout = (
-            len(headers) > _ARTWORK_NUMBER_COLUMN
+            len(headers) > _ORDER_NAME_COLUMN
             and _norm(headers[_ORDER_NUMBER_COLUMN]) == "zlecenie"
         )
         order_number = _cell_str(
@@ -805,6 +806,7 @@ def _import_sheet(
             if fixed_source_layout
             else col("artwork number", "artwork")
         )
+        order_name = _cell_str(row[_ORDER_NAME_COLUMN]) if fixed_source_layout else ""
 
         if not workstation and not order_number:
             report.comments += 1
@@ -837,7 +839,11 @@ def _import_sheet(
             from services.planner.lub_import import lookup_lub
 
             lub = lookup_lub(cur, artwork, order_number) or ""
-        name = _cell_str(col("opis materiału")) or _cell_str(col("nazwa 1"))
+        name = (
+            order_name
+            if fixed_source_layout
+            else _cell_str(col("opis materiału")) or _cell_str(col("nazwa 1"))
+        )
 
         setup_date = col("setup start date")
         setup_time = col("setup start time")
