@@ -192,12 +192,22 @@
                 <button type="button" class="btn btn-warning" data-bs-toggle="modal" data-bs-target="#pdfImportModal">
                     <i class="fas fa-file-import"></i> Importuj PDF
                 </button>
+                <form method="post" action="/admin/planner-relink">
+                    <button type="submit" class="btn btn-outline-success"
+                            title="Używa zapisanych numerów zlecenia i artworku; nie uruchamia OCR ani importu PDF.">
+                        <i class="fas fa-link"></i> Dopasuj istniejące dane
+                    </button>
+                </form>
                 <button type="button" class="btn btn-outline-primary" id="pdfContinueBtn"
                         {% if not pdf_ingest or not pdf_ingest.pending %}hidden{% endif %}>
                     <i class="fas fa-forward"></i> Przetwórz oczekujące
                 </button>
                 <a href="/planista" class="btn btn-outline-dark btn-sm"><i class="fas fa-clipboard-list"></i> Panel planisty</a>
             </div>
+            <p class="small text-muted mt-2 mb-0">
+                Dopasowanie korzysta z numerów zapisanych w bazie, nie z nazw plików. Niepasujące dotychczasowe
+                powiązania zostaną usunięte; rekordy PDF i wyniki ekstrakcji pozostaną bez zmian.
+            </p>
         </div>
     </div>
 

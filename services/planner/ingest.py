@@ -198,9 +198,8 @@ def scan_pdf_folder(
         proc = process_ingest_queue(cur, limit=min(max(limit, 1), 4), max_seconds=40.0)
         summary.processed = proc["processed"]
         summary.failed = proc["failed"]
-        from services.planner.job_link import backfill_all_artworks, link_production_plans
+        from services.planner.job_link import link_production_plans
 
-        backfill_all_artworks(cur)
         link_report = link_production_plans(cur)
         thumbs = refresh_existing_thumbnails(cur, limit=min(max(limit, 8), 20), force=False)
         extra = (

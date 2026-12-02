@@ -81,7 +81,7 @@ def test_find_and_link_plans():
     conn.close()
 
 
-def test_link_uses_artwork_from_pdf_filename():
+def test_link_does_not_infer_artwork_from_pdf_filename():
     conn = sqlite3.connect(":memory:")
     conn.row_factory = sqlite3.Row
     cur = conn.cursor()
@@ -106,10 +106,10 @@ def test_link_uses_artwork_from_pdf_filename():
         );
         INSERT INTO color_jobs
             (id, order_number, artwork_number, order_name, source_path, color_count)
-        VALUES (1, '1527701', NULL, 'JOB', 'C:/pdf/21441456.pdf', 8);
+        VALUES (1, 'PDF-1527701', NULL, 'JOB', 'C:/pdf/21441456.pdf', 8);
         INSERT INTO production_plans
             (id, machine, order_number, artwork_number, status, color_job_id)
-        VALUES (10, 'D8', 'ERP-1527701', '21441456', 'planned', NULL);
+        VALUES (10, 'D8', 'ERP-2000', '21441456', 'planned', NULL);
         """
     )
 
@@ -121,14 +121,14 @@ def test_link_uses_artwork_from_pdf_filename():
         "SELECT color_job_id, pdf_match_status FROM production_plans WHERE id=10"
     ).fetchone()
 
-    assert job["artwork_number"] == "21441456"
-    assert report["linked"] == 1
-    assert plan["color_job_id"] == 1
-    assert plan["pdf_match_status"] == "matched"
+    assert job["artwork_number"] is None
+    assert report["linked"] == 0
+    assert plan["color_job_id"] is None
+    assert plan["pdf_match_status"] == "missing"
     conn.close()
 
 
-def test_link_preserves_existing_filename_match_when_identifiers_are_not_exact():
+def test_link_clears_existing_match_when_identifiers_are_not_exact():
     conn = sqlite3.connect(":memory:")
     conn.row_factory = sqlite3.Row
     cur = conn.cursor()
@@ -166,8 +166,9 @@ def test_link_preserves_existing_filename_match_when_identifiers_are_not_exact()
     ).fetchone()
 
     assert report["checked"] == 1
-    assert row["color_job_id"] == 1
-    assert row["pdf_match_status"] == "matched"
+    assert report["unlinked"] == 1
+    assert row["color_job_id"] is None
+    assert row["pdf_match_status"] == "missing"
     conn.close()
 
 

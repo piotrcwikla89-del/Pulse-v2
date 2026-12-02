@@ -37,7 +37,7 @@ def run_once(*, limit: int = 3, max_seconds: float = 90.0, do_requeue: bool = Fa
         process_ingest_queue,
         refresh_existing_thumbnails,
     )
-    from services.planner.job_link import backfill_all_artworks, link_production_plans
+    from services.planner.job_link import link_production_plans
     from services.planner.ocr_lock import try_ocr_lock
     from services.planner.settings import set_planner_setting
 
@@ -68,7 +68,6 @@ def run_once(*, limit: int = 3, max_seconds: float = 90.0, do_requeue: bool = Fa
             linked = 0
             thumbs_n = 0
             if result.get("processed") or do_requeue:
-                backfill_all_artworks(cur)
                 link_report = link_production_plans(cur)
                 linked = int(link_report.get("linked", 0) or 0)
                 thumbs = refresh_existing_thumbnails(cur, limit=8, force=False)

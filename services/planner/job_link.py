@@ -215,9 +215,8 @@ def _resolve_plan_color_job(
 
 
 def link_production_plans(cur) -> dict[str, int]:
-    """Łączy plany z jednoznacznym PDF-em po artwork lub numerze zlecenia."""
+    """Łączy plany z jednoznacznym rekordem ekstrakcji po zapisanych identyfikatorach."""
 
-    backfill_all_artworks(cur)
     _ensure_pdf_match_status(cur)
     cur.execute(
         """
@@ -229,6 +228,7 @@ def link_production_plans(cur) -> dict[str, int]:
     rows = list(cur.fetchall())
     linked = 0
     refreshed = 0
+    unlinked = 0
     for row in rows:
         plan_id = int(_row_get(row, "id", 0))
         onum = _row_get(row, "order_number") or ""
@@ -240,13 +240,6 @@ def link_production_plans(cur) -> dict[str, int]:
             artwork_number=artwork,
             order_number=onum,
         )
-        if not job_id and resolved_status == "missing" and existing is not None:
-            # Keep an explicit link created by the importer when strict identifiers
-            # cannot reproduce its filename/path-based match.
-            cur.execute("SELECT id FROM color_jobs WHERE id=?", (int(existing),))
-            if cur.fetchone():
-                job_id = int(existing)
-                resolved_status = "matched"
         if not job_id:
             if existing is not None or match_status != resolved_status:
                 cur.execute(
@@ -257,6 +250,8 @@ def link_production_plans(cur) -> dict[str, int]:
                     """,
                     (resolved_status, plan_id),
                 )
+                if existing is not None:
+                    unlinked += 1
             continue
         cur.execute(
             "SELECT order_number, artwork_number, order_name FROM color_jobs WHERE id=?",
@@ -280,7 +275,12 @@ def link_production_plans(cur) -> dict[str, int]:
             refreshed += 1
         else:
             linked += 1
-    return {"linked": linked, "refreshed": refreshed, "checked": len(rows)}
+    return {
+        "linked": linked,
+        "refreshed": refreshed,
+        "unlinked": unlinked,
+        "checked": len(rows),
+    }
 
 
 def enrich_job_identifiers(cur, job_id: int) -> None:

@@ -72,3 +72,23 @@ def test_admin_plan_import_passes_xlsx_bytes_to_production_importer(monkeypatch)
     assert "success=" in response.headers["location"]
     assert conn.committed
     assert not conn.rolled_back
+
+
+def test_admin_planner_relink_uses_existing_database_records(monkeypatch):
+    captured = {}
+
+    def fake_link(cur):
+        captured["cursor"] = cur
+        return {"checked": 12, "linked": 4, "refreshed": 2, "unlinked": 1}
+
+    monkeypatch.setattr("services.planner.job_link.link_production_plans", fake_link)
+    conn = _Connection()
+
+    response = admin_router.admin_planner_relink({"username": "admin"}, conn)
+
+    assert response.status_code == 303
+    assert "Sprawdzono%2012%20plan%C3%B3w" in response.headers["location"]
+    assert "od%C5%82%C4%85czono%201%20niepasuj%C4%85cych" in response.headers["location"]
+    assert "cursor" in captured
+    assert conn.committed
+    assert not conn.rolled_back

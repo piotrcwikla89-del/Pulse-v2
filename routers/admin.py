@@ -390,7 +390,7 @@ def admin_planner_process_batch(
 ):
     """Kolejna partia OCR na webie (krótka, żeby nie ubić całego serwisu)."""
 
-    from services.planner.job_link import backfill_all_artworks, link_production_plans
+    from services.planner.job_link import link_production_plans
     from services.planner.ocr_lock import try_ocr_lock
     from services.planner.settings import set_planner_setting
 
@@ -420,7 +420,6 @@ def admin_planner_process_batch(
             }
         try:
             result = process_ingest_queue(cur, limit=4, max_seconds=40.0)
-            backfill_all_artworks(cur)
             link_report = link_production_plans(cur)
             counts = ingest_status_counts(cur)
             set_planner_setting(
@@ -454,6 +453,40 @@ def admin_planner_process_batch(
                 "pending": pending_ingest_count(cur),
                 "busy": False,
             }
+
+
+@router.post("/planner-relink")
+def admin_planner_relink(
+    admin=Depends(require_admin),
+    conn=Depends(get_db),
+):
+    """Ponownie dopasowuje plany do istniejących rekordów ekstrakcji bez OCR PDF."""
+
+    from urllib.parse import quote
+
+    from services.planner.job_link import link_production_plans
+
+    cur = conn.cursor()
+    try:
+        report = link_production_plans(cur)
+        conn.commit()
+    except Exception as exc:  # noqa: BLE001
+        try:
+            conn.rollback()
+        except Exception:  # noqa: BLE001
+            pass
+        logger.exception("Nie udało się ponownie dopasować planów do ekstrakcji PDF")
+        return RedirectResponse(
+            f"/admin?error={quote('Ponowne dopasowanie nieudane: ' + str(exc)[:200])}",
+            status_code=303,
+        )
+
+    message = (
+        f"Sprawdzono {report['checked']} planów; "
+        f"powiązano {report['linked']}, odświeżono {report['refreshed']}, "
+        f"odłączono {report['unlinked']} niepasujących."
+    )
+    return RedirectResponse(f"/admin?success={quote(message)}", status_code=303)
 
 
 @router.post("/planner-cleanup")
