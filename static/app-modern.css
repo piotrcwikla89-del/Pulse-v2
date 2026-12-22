@@ -792,6 +792,31 @@ body.stock-page .card {
     font-weight: 600;
 }
 
+.stock-sheet tbody tr.stock-main-row {
+    cursor: pointer;
+}
+
+.stock-sheet tbody tr.stock-trace-row > td {
+    background: #f8fbff !important;
+    cursor: default;
+    padding: 0.85rem 1rem 1rem;
+}
+
+.stock-trace-panel {
+    border: 1px solid #c8d4e2;
+    border-radius: 10px;
+    padding: 0.9rem 1rem;
+    background: #fff;
+}
+
+.stock-trace-panel h6 {
+    font-size: 0.82rem;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: #0f3f6f;
+    margin-bottom: 0.4rem;
+}
+
 .stock-sheet .cell-num {
     font-variant-numeric: tabular-nums;
     text-align: right;

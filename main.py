@@ -15,6 +15,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from db_compat import get_db as _get_db_raw, is_postgres
 from helpers import get_base_path, seed_notification_settings_rows, seed_problem_categories
 from services.planner.schema import create_planner_tables
+from services.recipes.schema import create_recipe_tables
 from services.runtime_env import is_render, planner_thumbs_dir
 
 # ==================== APLIKACJA ====================
@@ -82,7 +83,7 @@ def serve_planner_thumb(filename: str):
 
 
 # ==================== ROUTERY ====================
-from routers import auth, admin, magazyn, polimery, maszyny, kierownik, notifications, przewijarki, komponenty, traceability, planista  # noqa: E402
+from routers import auth, admin, magazyn, polimery, maszyny, kierownik, notifications, przewijarki, komponenty, traceability, planista, recipes  # noqa: E402
 
 app.include_router(auth.router)
 app.include_router(admin.router)
@@ -95,6 +96,7 @@ app.include_router(przewijarki.router)
 app.include_router(komponenty.router)
 app.include_router(traceability.router)
 app.include_router(planista.router)
+app.include_router(recipes.router)
 
 
 @app.get("/health")
@@ -301,6 +303,7 @@ def init_db():
         seed_problem_categories(cur)
         seed_default_users_postgres(cur)
         create_planner_tables(cur, execute)
+        create_recipe_tables(cur, execute)
         _apply_env_planner_settings(cur)
         execute(cur, "SELECT COUNT(*) FROM shifts")
         if cur.fetchone()[0] == 0:
@@ -524,6 +527,7 @@ def init_db():
         execute(cur, "INSERT INTO users (username, role, password) VALUES (?, ?, ?)", ("planista1", "planista", "planista123"))
 
     create_planner_tables(cur, execute)
+    create_recipe_tables(cur, execute)
     _apply_env_planner_settings(cur)
 
     execute(cur, "SELECT COUNT(*) FROM shifts")

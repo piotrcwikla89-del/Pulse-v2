@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Rejestr receptur</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+    <link rel="stylesheet" href="/static/app-modern.css">
+</head>
+<body class="bg-light">
+<div class="container-fluid mt-4 mb-5 px-3 px-lg-4">
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <div>
+            <h1 class="mb-1"><i class="fas fa-flask"></i> Rejestr receptur i powiązania z magazynem</h1>
+            <p class="text-muted mb-0">Rejestr jest niezależny od magazynu. Powiązanie powstaje dopiero po zatwierdzeniu.</p>
+        </div>
+        <div>
+            <a href="/admin" class="btn btn-secondary btn-sm">Panel admina</a>
+            <a href="/magazyn" class="btn btn-outline-secondary btn-sm">Magazyn</a>
+        </div>
+    </div>
+
+    {% if error %}<div class="alert alert-danger">{{ error }}</div>{% endif %}
+    {% if success %}<div class="alert alert-success">{{ success }}</div>{% endif %}
+
+    <div class="row g-3 mb-3">
+        <div class="col-md-2"><div class="card"><div class="card-body py-2"><div class="small text-muted">Receptury</div><strong>{{ counts.recipes }}</strong></div></div></div>
+        <div class="col-md-2"><div class="card"><div class="card-body py-2"><div class="small text-muted">Składniki</div><strong>{{ counts.ingredients }}</strong></div></div></div>
+        <div class="col-md-2"><div class="card"><div class="card-body py-2"><div class="small text-muted">Wersje składu</div><strong>{{ counts.versions }}</strong></div></div></div>
+        <div class="col-md-2"><div class="card"><div class="card-body py-2"><div class="small text-muted">Partie dozowania</div><strong>{{ counts.dispense_batches }}</strong></div></div></div>
+        <div class="col-md-2"><div class="card"><div class="card-body py-2"><div class="small text-muted">Powiązania</div><strong>{{ counts.links }}</strong></div></div></div>
+        <div class="col-md-2"><div class="card"><div class="card-body py-2"><div class="small text-muted">Importy</div><strong>{{ counts.imports }}</strong></div></div></div>
+    </div>
+
+    {% if empty %}
+    <div class="alert alert-info">
+        Rejestr jest pusty i gotowy na pierwszy import. Przykładowe pliki analityczne nie są wczytywane automatycznie.
+    </div>
+    {% endif %}
+
+    <div class="card shadow-sm mb-4">
+        <div class="card-header bg-primary text-white">Import zestawu plików źródłowych</div>
+        <div class="card-body">
+            <p class="small text-muted">Wymagane: plik składów (katalog albo MOD) oraz type10 i type40. Pliki type11 i type12 są rozpoznawane i pomijane. Typ pliku wynika ze struktury, nie z nazwy.</p>
+            <form method="post" action="/admin/receptury/import/preview" enctype="multipart/form-data" class="row g-2 align-items-end">
+                <div class="col-md-8">
+                    <input type="file" name="pliki" class="form-control" multiple required>
+                </div>
+                <div class="col-md-4">
+                    <button class="btn btn-primary w-100" type="submit"><i class="fas fa-search"></i> Analizuj zestaw</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <div class="card shadow-sm mb-4">
+        <div class="card-header d-flex justify-content-between align-items-center">
+            <span>Lista receptur</span>
+            <div>
+                <form method="post" action="/admin/receptury/candidates/rebuild" class="d-inline">
+                    <button class="btn btn-sm btn-outline-dark">Przelicz kandydatów magazynu</button>
+                </form>
+                <a href="/admin/receptury/similarity" class="btn btn-sm btn-outline-primary">Podobieństwo składów</a>
+            </div>
+        </div>
+        <div class="card-body">
+            <form method="get" class="row g-2 mb-3">
+                <div class="col-md-5"><input class="form-control" name="q" value="{{ q }}" placeholder="Szukaj po nazwie lub artwork"></div>
+                <div class="col-md-5">
+                    <select name="status" class="form-select">
+                        <option value="">Wszystkie statusy</option>
+                        {% for key, label in status_labels.items() %}
+                        <option value="{{ key }}" {% if status == key %}selected{% endif %}>{{ label }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="col-md-2"><button class="btn btn-outline-primary w-100">Filtruj</button></div>
+            </form>
+            <div class="table-responsive">
+                <table class="table table-sm table-hover align-middle">
+                    <thead>
+                        <tr>
+                            <th>Nazwa receptury</th>
+                            <th>Artwork (z nazwy)</th>
+                            <th>Klient / zastosowanie</th>
+                            <th>Składniki</th>
+                            <th>Kompletność</th>
+                            <th>Historia</th>
+                            <th>Źródło</th>
+                            <th>Status powiązania</th>
+                            <th>Magazyn</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                    {% for r in recipes %}
+                        <tr>
+                            <td><a href="/admin/receptury/{{ r.id }}"><code>{{ r.source_name }}</code></a></td>
+                            <td class="small">{{ r.artwork_tokens|join(', ') or '—' }}</td>
+                            <td class="small">{{ r.description or '—' }}</td>
+                            <td>{{ r.component_count or 0 }}</td>
+                            <td>{{ r.completeness }}</td>
+                            <td>{{ r.history_count or 0 }}</td>
+                            <td class="small">{{ r.source_summary or '—' }}</td>
+                            <td class="small">{{ r.status_label }}</td>
+                            <td class="small">{{ r.warehouse_names|join(', ') or '—' }}</td>
+                        </tr>
+                    {% else %}
+                        <tr><td colspan="9" class="text-muted">Brak receptur do wyświetlenia.</td></tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <div class="card shadow-sm">
+        <div class="card-header">Historia importów</div>
+        <div class="card-body p-0">
+            <table class="table table-sm mb-0">
+                <thead><tr><th>ID</th><th>Czas</th><th>Użytkownik</th><th>Status</th><th>Rekordy</th><th></th></tr></thead>
+                <tbody>
+                {% for b in batches %}
+                    <tr>
+                        <td>{{ b.id }}</td>
+                        <td>{{ b.created_at }}</td>
+                        <td>{{ b.created_by }}</td>
+                        <td>{{ b.status }}</td>
+                        <td>{{ b.records_read }}</td>
+                        <td><a href="/admin/receptury/import/{{ b.id }}">Raport</a></td>
+                    </tr>
+                {% else %}
+                    <tr><td colspan="6" class="text-muted p-3">Brak importów.</td></tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+</body>
+</html>

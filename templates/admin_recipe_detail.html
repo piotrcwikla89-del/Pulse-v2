@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Receptura {{ recipe.source_name }}</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="/static/app-modern.css">
+</head>
+<body class="bg-light">
+<div class="container mt-4 mb-5">
+    <a href="/admin/receptury" class="btn btn-secondary btn-sm mb-3">Wróć</a>
+    <h1><code>{{ recipe.source_name }}</code></h1>
+    <p class="text-muted">{{ recipe.description or 'Brak opisu' }} · {{ recipe.status_label }} · {{ recipe.status }}</p>
+    <p>Artwork z nazwy/opisu:
+        {% for ident in recipe.identifiers if ident.kind == 'artwork_token' %}
+            <span class="badge bg-light text-dark border">{{ ident.value }}</span>
+        {% else %}—{% endfor %}
+        <span class="small text-muted">(kandydat, niepotwierdzony)</span>
+    </p>
+
+    <div class="card mb-3">
+        <div class="card-header">Aktualny skład</div>
+        <div class="card-body p-0">
+            {% if recipe.current_version %}
+            <table class="table table-sm mb-0">
+                <thead><tr><th>#</th><th>Kod</th><th>Opis</th><th>Udział %</th></tr></thead>
+                <tbody>
+                {% for c in recipe.current_version.components %}
+                    <tr>
+                        <td>{{ c.seq }}</td>
+                        <td><code>{{ c.ingredient_code }}</code></td>
+                        <td>{{ c.ingredient_description }}</td>
+                        <td>{{ c.percent }}</td>
+                    </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+            <div class="p-2 small text-muted">Wersja {{ recipe.current_version.version_no }} · {{ recipe.current_version.source_kind }} · suma {{ recipe.current_version.percent_sum }} · {{ recipe.current_version.completeness }}</div>
+            {% else %}
+            <p class="p-3 mb-0 text-muted">Brak składu — receptura znana tylko z historii albo konflikt tożsamości.</p>
+            {% endif %}
+        </div>
+    </div>
+
+    <div class="card mb-3">
+        <div class="card-header">Wersje i modyfikacje</div>
+        <ul class="list-group list-group-flush">
+            {% for v in recipe.versions %}
+            <li class="list-group-item small">v{{ v.version_no }} · {{ v.source_kind }} · {{ v.source_file }} · import {{ v.source_batch_id }} · {{ v.component_count }} składników</li>
+            {% else %}
+            <li class="list-group-item text-muted">Brak wersji składu.</li>
+            {% endfor %}
+        </ul>
+    </div>
+
+    <div class="card mb-3">
+        <div class="card-header">Historia dozowania</div>
+        <div class="card-body">
+            {% for b in recipe.history %}
+            <div class="border rounded p-2 mb-2">
+                <strong>Partia {{ b.source_batch_id }}</strong>
+                {% if b.is_correction %}<span class="badge bg-warning text-dark">korekta {{ b.parent_source_batch_id }}</span>{% endif %}
+                <div class="small text-muted">{{ b.started_at }} → {{ b.ended_at }} · {{ b.operator }}</div>
+                <ul class="small mb-0">
+                    {% for line in b.lines %}
+                    <li><code>{{ line.ingredient_code }}</code> partia {{ line.ingredient_lot or '—' }} · cel {{ line.qty_target }} · rzecz. {{ line.qty_actual }}</li>
+                    {% endfor %}
+                </ul>
+            </div>
+            {% else %}
+            <p class="text-muted mb-0">Brak historii dozowania.</p>
+            {% endfor %}
+        </div>
+    </div>
+
+    <div class="card mb-3">
+        <div class="card-header">Kandydaci magazynu</div>
+        <div class="card-body">
+            {% for c in recipe.candidates %}
+            <div class="border rounded p-2 mb-2">
+                <div><strong>{{ c.warehouse_name }}</strong> · farba #{{ c.farba_id }} · {{ c.match_class }}</div>
+                <div class="small">Artwork magazynu: {{ c.warehouse_artwork or '—' }} · tokeny receptury: {{ c.recipe_artwork or '—' }}</div>
+                <ul class="small">{% for reason in c.reasons %}<li>{{ reason }}</li>{% endfor %}</ul>
+                <form method="post" action="/admin/receptury/link" class="row g-2">
+                    <input type="hidden" name="recipe_id" value="{{ recipe.id }}">
+                    <input type="hidden" name="farba_id" value="{{ c.farba_id }}">
+                    <input type="hidden" name="origin" value="suggestion">
+                    <input type="hidden" name="return_to" value="/admin/receptury/{{ recipe.id }}">
+                    <div class="col-md-8"><input class="form-control form-control-sm" name="reason" placeholder="Uzasadnienie"></div>
+                    <div class="col-md-4"><button class="btn btn-sm btn-success w-100">Zatwierdź sugestię</button></div>
+                </form>
+            </div>
+            {% else %}
+            <p class="text-muted mb-0">Brak kandydatów. Przelicz ich po imporcie receptur i przy aktualnym magazynie.</p>
+            {% endfor %}
+        </div>
+    </div>
+
+    <div class="card mb-3">
+        <div class="card-header">Ręczne powiązanie</div>
+        <div class="card-body">
+            <form method="post" action="/admin/receptury/link" class="row g-2">
+                <input type="hidden" name="recipe_id" value="{{ recipe.id }}">
+                <input type="hidden" name="origin" value="manual">
+                <input type="hidden" name="return_to" value="/admin/receptury/{{ recipe.id }}">
+                <div class="col-md-3"><input class="form-control" name="farba_id" type="number" placeholder="ID pozycji farby" required></div>
+                <div class="col-md-6"><input class="form-control" name="reason" placeholder="Uzasadnienie"></div>
+                <div class="col-md-3"><button class="btn btn-primary w-100">Powiąż ręcznie</button></div>
+            </form>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-header">Historia powiązań</div>
+        <ul class="list-group list-group-flush">
+            {% for ev in link_history %}
+            <li class="list-group-item small">{{ ev.created_at }} · {{ ev.actor }} · {{ ev.operation }} · farba {{ ev.farba_id }} · {{ ev.reason or '' }}</li>
+            {% else %}
+            <li class="list-group-item text-muted">Brak zdarzeń powiązań.</li>
+            {% endfor %}
+        </ul>
+    </div>
+</div>
+</body>
+</html>

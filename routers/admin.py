@@ -378,6 +378,12 @@ def import_farby(
                     f"/admin?error={quote(report.errors[0])}",
                     status_code=303,
                 )
+            try:
+                from services.recipes.matching import rebuild_candidates
+
+                rebuild_candidates(cur)
+            except Exception:  # noqa: BLE001
+                pass
             conn.commit()
             return RedirectResponse(
                 f"/admin?success={quote(report.as_text())}",

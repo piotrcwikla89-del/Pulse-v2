@@ -1,4 +1,4 @@
-<tr data-id="{{ f.id }}" class="{% if f.status == 'zutylizowana' %}utylizowana-row{% elif f.alert == 'przeterminowana' %}table-danger{% elif f.alert == 'uwaga' %}table-warning{% endif %}">
+<tr data-id="{{ f.id }}" class="stock-main-row {% if f.status == 'zutylizowana' %}utylizowana-row{% elif f.alert == 'przeterminowana' %}table-danger{% elif f.alert == 'uwaga' %}table-warning{% endif %}">
     <td class="cell-shelf">{{ f.polka }}</td>
     <td class="cell-name">{{ f.pantone }}</td>
     <td>{{ f.lub }}</td>

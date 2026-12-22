@@ -35,7 +35,7 @@
     <div class="page-toolbar">
         <div>
             <h1 class="mb-1"><i class="fas fa-warehouse"></i> Magazyn farb</h1>
-            <p class="mb-0">Lista według lokalizacji — półka jako pierwszy identyfikator pozycji.</p>
+            <p class="mb-0">Lista według lokalizacji — półka jako pierwszy identyfikator pozycji. Kliknij wiersz, aby otworzyć skład, historię dozowania i powiązane plany.</p>
         </div>
         <div class="toolbar-actions">
             <span class="btn btn-outline-secondary btn-sm disabled"><i class="fas fa-user"></i> {{ user.username }}</span>
@@ -165,7 +165,7 @@
             </thead>
             <tbody id="tableBody">
                 {% for f in farby %}
-                <tr data-id="{{ f.id }}" class="{% if f.status == 'zutylizowana' %}utylizowana-row{% elif f.alert == 'przeterminowana' %}table-danger{% elif f.alert == 'uwaga' %}table-warning{% endif %}">
+                <tr data-id="{{ f.id }}" class="stock-main-row {% if f.status == 'zutylizowana' %}utylizowana-row{% elif f.alert == 'przeterminowana' %}table-danger{% elif f.alert == 'uwaga' %}table-warning{% endif %}">
                     <td class="cell-shelf">{{ f.polka }}</td>
                     <td class="cell-name">{{ f.pantone }}</td>
                     <td>{{ f.lub }}{% if f.extra_lubs %}<br>{% for el in f.extra_lubs %}<span class="badge bg-info text-dark">{{ el }}</span> {% endfor %}{% endif %}</td>
@@ -371,6 +371,139 @@
             document.getElementById('editForm').action = `/farba/${btn.dataset.id}/edytuj`;
         });
     }
+
+    function escapeHtml(value) {
+        return String(value ?? '').replace(/[&<>"']/g, ch => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }[ch]));
+    }
+
+    function renderTracePanel(data) {
+        const farba = data.farba || {};
+        const recipe = data.recipe;
+        const link = data.link;
+        let html = `<div class="stock-trace-panel">`;
+        html += `<div class="d-flex justify-content-between align-items-start mb-2">
+            <div>
+                <strong>${escapeHtml(farba.pantone)}</strong>
+                <div class="small text-muted">Półka ${escapeHtml(farba.polka || '—')} · Artwork magazynu: <code>${escapeHtml(farba.artwork || '—')}</code> · LUB ${escapeHtml(farba.lub || '—')}</div>
+            </div>
+            <span class="badge bg-secondary">${escapeHtml(data.link_status || 'unlinked')}</span>
+        </div>`;
+
+        if (recipe && data.composition_available) {
+            const ver = recipe.current_version || {};
+            html += `<h6 class="mt-2">Receptura źródłowa</h6>
+                <div>Nazwa: <code>${escapeHtml(recipe.source_name)}</code></div>
+                <div class="small">Opis: ${escapeHtml(recipe.description || '—')} · wersja ${escapeHtml(ver.version_no || '—')} · ${escapeHtml(ver.source_kind || '')} · aktualizacja ${escapeHtml(recipe.last_updated_at || '')}</div>
+                <div class="small mb-2">Artwork w recepturze jest częścią nazwy/opisu:
+                    ${(recipe.identifiers || []).filter(i => i.kind === 'artwork_token').map(i => `<span class="badge bg-light text-dark border">${escapeHtml(i.value)}</span>`).join(' ') || '—'}
+                </div>
+                <table class="table table-sm"><thead><tr><th>Kod</th><th>Opis</th><th>Udział %</th></tr></thead><tbody>
+                ${(ver.components || []).map(c => `<tr><td><code>${escapeHtml(c.ingredient_code)}</code></td><td>${escapeHtml(c.ingredient_description || '')}</td><td>${escapeHtml(c.percent)}</td></tr>`).join('')}
+                </tbody></table>`;
+        } else if (link && link.status === 'needs_reverification') {
+            html += `<div class="alert alert-warning py-2">Powiązanie wymaga ponownej weryfikacji po zmianie składu albo magazynu. Skład pozostaje w historii powiązania.</div>`;
+        } else {
+            html += `<div class="alert alert-light border py-2">Brak zatwierdzonego powiązania z recepturą. Skład pojawi się po akceptacji administratora.</div>`;
+        }
+
+        html += `<h6>Ostatnie użycia / dozowanie</h6>`;
+        if ((data.recent_uses || []).length) {
+            html += data.recent_uses.map(u => `<div class="small border-bottom py-1">
+                <strong>${escapeHtml(u.started_at || '')}</strong> · partia ${escapeHtml(u.source_batch_id || '')}
+                ${u.correction ? ' · korekta' : ''} · ${escapeHtml(u.operator || '')}
+                <div>${(u.components || []).map(c => `${escapeHtml(c.code)} (${escapeHtml(c.qty_actual)} / ${escapeHtml(c.qty_target)})`).join(', ')}</div>
+            </div>`).join('');
+        } else {
+            html += `<p class="small text-muted">Brak historii dozowania dla powiązanej receptury.</p>`;
+        }
+
+        html += `<h6 class="mt-3">Modyfikacje składu</h6>`;
+        if ((data.modifications || []).length) {
+            html += `<ul class="small">${data.modifications.map(m => `<li>v${escapeHtml(m.version_no)} · ${escapeHtml(m.source_kind)} · ${escapeHtml(m.source_file || '')} · import ${escapeHtml(m.batch_id || '')}</li>`).join('')}</ul>`;
+        } else {
+            html += `<p class="small text-muted">Brak zapisanych wersji składu.</p>`;
+        }
+
+        html += `<h6>Powiązane plany produkcyjne</h6>`;
+        if ((data.plans || []).length) {
+            html += `<ul class="small">${data.plans.map(p => `<li>${escapeHtml(p.machine || '')} · ${escapeHtml(p.order_number || '')} · artwork planu ${escapeHtml(p.artwork_number || '—')} · LUB ${escapeHtml(p.lub_number || '—')} · ${escapeHtml(p.status || '')}<br><span class="text-muted">${escapeHtml((p.reasons || []).join('; '))}</span></li>`).join('')}</ul>`;
+        } else {
+            html += `<p class="small text-muted">Brak planów dopasowanych po artworku magazynu, LUB albo przypisaniu.</p>`;
+        }
+
+        html += `<h6>Ruchy magazynowe</h6>`;
+        if ((data.operations || []).length) {
+            html += `<ul class="small">${data.operations.map(op => `<li>${escapeHtml(op.data || '')} · ${escapeHtml(op.typ || '')} · ${escapeHtml(op.ilosc || '')} · ${escapeHtml(op.uwagi || '')}</li>`).join('')}</ul>`;
+        } else {
+            html += `<p class="small text-muted">Brak operacji magazynowych dla tej pozycji.</p>`;
+        }
+
+        if (data.can_link) {
+            html += `<h6>Kandydaci i powiązanie</h6>`;
+            if (link) {
+                html += `<form method="post" action="/admin/receptury/unlink" class="mb-2" onsubmit="return confirm('Rozpiąć powiązanie? Pozycja magazynowa straci dostęp do składu receptury.');">
+                    <input type="hidden" name="farba_id" value="${escapeHtml(farba.id)}">
+                    <input type="hidden" name="return_to" value="/magazyn">
+                    <input type="hidden" name="reason" value="Rozpięcie z panelu magazynu">
+                    <button class="btn btn-sm btn-outline-danger">Rozepnij powiązanie</button>
+                </form>`;
+            }
+            (data.candidates || []).forEach(c => {
+                html += `<div class="border rounded p-2 mb-2 small">
+                    <div><code>${escapeHtml(c.recipe_name)}</code> · ${escapeHtml(c.match_class)}</div>
+                    <div>Artwork magazynu: ${escapeHtml(c.warehouse_artwork || '—')} · tokeny z nazwy receptury: ${escapeHtml(c.recipe_artwork || '—')}</div>
+                    <ul>${(c.reasons || []).map(r => `<li>${escapeHtml(r)}</li>`).join('')}</ul>
+                    <form method="post" action="/admin/receptury/link">
+                        <input type="hidden" name="recipe_id" value="${escapeHtml(c.recipe_id)}">
+                        <input type="hidden" name="farba_id" value="${escapeHtml(farba.id)}">
+                        <input type="hidden" name="origin" value="suggestion">
+                        <input type="hidden" name="return_to" value="/magazyn">
+                        <button class="btn btn-sm btn-success">Zatwierdź tę recepturę</button>
+                    </form>
+                </div>`;
+            });
+        }
+        html += `</div>`;
+        return html;
+    }
+
+    function closeTraceRows() {
+        document.querySelectorAll('tr.stock-trace-row').forEach(row => row.remove());
+        document.querySelectorAll('tr.stock-main-row.table-active').forEach(row => row.classList.remove('table-active'));
+    }
+
+    document.getElementById('tableBody')?.addEventListener('click', function(event) {
+        const mainRow = event.target.closest('tr.stock-main-row');
+        if (!mainRow) return;
+        if (event.target.closest('button, a, input, select, form, label')) return;
+        const id = mainRow.dataset.id;
+        const existing = mainRow.nextElementSibling;
+        if (existing && existing.classList.contains('stock-trace-row')) {
+            existing.remove();
+            mainRow.classList.remove('table-active');
+            return;
+        }
+        closeTraceRows();
+        mainRow.classList.add('table-active');
+        const detail = document.createElement('tr');
+        detail.className = 'stock-trace-row';
+        detail.innerHTML = `<td colspan="8"><div class="text-muted small p-2">Ładowanie historii i powiązań…</div></td>`;
+        mainRow.parentNode.insertBefore(detail, mainRow.nextSibling);
+        fetch(`/api/farba/${id}/trace`)
+            .then(r => r.json())
+            .then(data => {
+                if (!data.ok) {
+                    detail.innerHTML = `<td colspan="8" class="text-danger">Nie udało się wczytać panelu.</td>`;
+                    return;
+                }
+                detail.innerHTML = `<td colspan="8">${renderTracePanel(data)}</td>`;
+            })
+            .catch(() => {
+                detail.innerHTML = `<td colspan="8" class="text-danger">Błąd połączenia przy wczytywaniu panelu.</td>`;
+            });
+    });
 
     const urlParams = new URLSearchParams(window.location.search);
     const successParam = urlParams.get('success');

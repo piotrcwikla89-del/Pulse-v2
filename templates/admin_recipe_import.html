@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Import receptur #{{ batch.id }}</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="/static/app-modern.css">
+</head>
+<body class="bg-light">
+<div class="container mt-4 mb-5">
+    <div class="d-flex justify-content-between mb-3">
+        <h1>Import #{{ batch.id }}</h1>
+        <a href="/admin/receptury" class="btn btn-secondary btn-sm">Wróć do rejestru</a>
+    </div>
+    {% if error %}<div class="alert alert-danger">{{ error }}</div>{% endif %}
+    <p>Status: <strong>{{ batch.status }}</strong> · {{ batch.created_by }} · {{ batch.created_at }}</p>
+
+    <div class="card mb-3">
+        <div class="card-header">Pliki</div>
+        <div class="card-body p-0">
+            <table class="table table-sm mb-0">
+                <thead><tr><th>Nazwa</th><th>Typ</th><th>Rekordy</th><th>SHA-256</th><th>Pominięty</th></tr></thead>
+                <tbody>
+                {% for f in batch.files %}
+                    <tr>
+                        <td>{{ f.filename }}</td>
+                        <td>{{ f.detected_type }}</td>
+                        <td>{{ f.records_read }}</td>
+                        <td class="small"><code>{{ f.sha256 }}</code></td>
+                        <td>{{ 'tak' if f.ignored else 'nie' }}</td>
+                    </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    {% set summary = batch.summary or {} %}
+    <div class="card mb-3">
+        <div class="card-header">Podsumowanie przed zatwierdzeniem</div>
+        <div class="card-body">
+            <ul class="mb-0">
+                <li>Nowe receptury: {{ summary.recipes_new or 0 }}</li>
+                <li>Aktualizowane receptury: {{ summary.recipes_updated or 0 }}</li>
+                <li>Zmiany składu: {{ summary.composition_changes or 0 }}</li>
+                <li>Nowe partie dozowania: {{ summary.history_batches_new or 0 }}</li>
+                <li>Pominięte istniejące partie: {{ summary.history_batches_skipped or 0 }}</li>
+                <li>Nazwy historii bez składu w tym zestawie: {{ summary.unmatched_history_count or 0 }}</li>
+                <li>Nieobecne w katalogu względem rejestru: {{ summary.absent_count or 0 }}</li>
+                <li>Konflikty tożsamości: {{ (summary.identity_conflicts or [])|length }}</li>
+            </ul>
+        </div>
+    </div>
+
+    {% if summary.missing %}
+    <div class="alert alert-warning">Braki: {{ summary.missing|join(', ') }}</div>
+    {% endif %}
+    {% if batch.report and batch.report.errors %}
+    <div class="alert alert-danger"><ul class="mb-0">{% for e in batch.report.errors %}<li>{{ e }}</li>{% endfor %}</ul></div>
+    {% endif %}
+    {% if summary.warnings or (batch.report and batch.report.warnings) %}
+    <div class="alert alert-warning">
+        <ul class="mb-0">
+            {% for w in summary.warnings or [] %}<li>{{ w }}</li>{% endfor %}
+            {% for w in (batch.report.warnings if batch.report else []) %}<li>{{ w }}</li>{% endfor %}
+        </ul>
+    </div>
+    {% endif %}
+    {% if summary.identity_conflicts %}
+    <div class="alert alert-danger">
+        {% for c in summary.identity_conflicts %}
+        <div><code>{{ c.source_name }}</code> — {{ c.reason }}</div>
+        {% endfor %}
+    </div>
+    {% endif %}
+
+    {% if batch.status == 'preview' %}
+    <form method="post" action="/admin/receptury/import/{{ batch.id }}/commit">
+        <button class="btn btn-success" {% if not summary.can_commit %}disabled{% endif %}>Zatwierdź import</button>
+        {% if not summary.can_commit %}<span class="text-muted ms-2">Zatwierdzenie wymaga kompletnego i poprawnego zestawu.</span>{% endif %}
+    </form>
+    {% elif batch.report %}
+    <div class="card">
+        <div class="card-header">Raport po imporcie</div>
+        <div class="card-body">
+            <pre class="mb-0">{{ batch.report }}</pre>
+        </div>
+    </div>
+    {% endif %}
+</div>
+</body>
+</html>
