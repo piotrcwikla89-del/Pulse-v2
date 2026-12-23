@@ -9,6 +9,37 @@ def _pk() -> str:
     return "SERIAL PRIMARY KEY" if is_postgres() else "INTEGER PRIMARY KEY AUTOINCREMENT"
 
 
+def _blob() -> str:
+    return "BYTEA" if is_postgres() else "BLOB"
+
+
+def _table_columns(cur, execute, table: str) -> set[str]:
+    if is_postgres():
+        execute(
+            cur,
+            """
+            SELECT column_name FROM information_schema.columns
+            WHERE table_schema='public' AND table_name=?
+            """,
+            (table,),
+        )
+        return {str(row[0] if not hasattr(row, "keys") else row["column_name"]) for row in cur.fetchall()}
+    execute(cur, f"PRAGMA table_info({table})")
+    names = set()
+    for row in cur.fetchall():
+        if hasattr(row, "keys"):
+            names.add(str(row["name"]))
+        else:
+            names.add(str(row[1]))
+    return names
+
+
+def _add_column(cur, execute, table: str, column: str, definition: str) -> None:
+    if column in _table_columns(cur, execute, table):
+        return
+    execute(cur, f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+
+
 def create_recipe_tables(cur, execute) -> None:
     pk = _pk()
     statements = [
@@ -41,7 +72,8 @@ def create_recipe_tables(cur, execute) -> None:
             byte_size INTEGER NOT NULL DEFAULT 0,
             records_read INTEGER NOT NULL DEFAULT 0,
             stored_path TEXT,
-            ignored INTEGER NOT NULL DEFAULT 0
+            ignored INTEGER NOT NULL DEFAULT 0,
+            content {_blob()}
         )
         """,
         f"""
@@ -248,9 +280,30 @@ def create_recipe_tables(cur, execute) -> None:
             value TEXT NOT NULL
         )
         """,
+        f"""
+        CREATE TABLE IF NOT EXISTS recipe_jobs (
+            id {pk},
+            kind TEXT NOT NULL,
+            batch_id INTEGER,
+            status TEXT NOT NULL DEFAULT 'queued',
+            stage TEXT,
+            detail TEXT,
+            current_n INTEGER NOT NULL DEFAULT 0,
+            total_n INTEGER NOT NULL DEFAULT 0,
+            pct INTEGER NOT NULL DEFAULT 0,
+            actor TEXT,
+            worker_pid INTEGER,
+            error TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            finished_at TIMESTAMP
+        )
+        """,
     ]
     for sql in statements:
         execute(cur, sql)
+    _add_column(cur, execute, "recipe_import_files", "content", _blob())
+    _add_column(cur, execute, "recipe_jobs", "worker_pid", "INTEGER")
     execute(cur, "SELECT value FROM recipe_settings WHERE key=?", ("similarity_threshold",))
     if not cur.fetchone():
         execute(

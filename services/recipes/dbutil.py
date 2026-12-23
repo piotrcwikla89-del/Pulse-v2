@@ -32,3 +32,32 @@ def row_dict(row: Any) -> dict[str, Any]:
 
 def rows_dict(rows: Any) -> list[dict[str, Any]]:
     return [row_dict(r) for r in rows]
+
+
+def as_bytes(value: Any) -> bytes | None:
+    if value is None:
+        return None
+    if isinstance(value, bytes):
+        return value
+    if isinstance(value, memoryview):
+        return value.tobytes()
+    if isinstance(value, bytearray):
+        return bytes(value)
+    return None
+
+
+def bulk_execute(cur, sql: str, rows: list[tuple], *, page_size: int = 400) -> None:
+    """Wsadowy zapis. Na Postgres używa execute_batch zamiast pętli INSERT."""
+
+    if not rows:
+        return
+    raw = getattr(cur, "_raw", None)
+    if raw is not None:
+        from db_compat import adapt_sql_postgres, is_postgres
+
+        if is_postgres():
+            from psycopg2.extras import execute_batch
+
+            execute_batch(raw, adapt_sql_postgres(sql), rows, page_size=page_size)
+            return
+    cur.executemany(sql, rows)

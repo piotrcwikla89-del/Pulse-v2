@@ -3,7 +3,9 @@ from __future__ import annotations
 import sqlite3
 
 from services.recipes.identity import exact_name, whitespace_fold
-from services.recipes.importer import commit_batch, create_preview
+from services.recipes.importer import commit_batch, create_preview, load_batch_files
+from services.recipes.jobs import enqueue_commit, get_job
+from services.recipes.matching import rebuild_candidates_for_farba
 from services.recipes.links import approve_link, unlink
 from services.recipes.matching import artwork_signals, classify, name_signals, rebuild_candidates
 from services.recipes.parse import parse_file, parse_upload_set
@@ -210,6 +212,7 @@ def test_manual_link_unlink_keeps_audit_and_trace_shows_plans():
         ("D6", "Z1", "1111111", "LUB1", "CLIENT A", "planned"),
     )
     rebuild_candidates(cur)
+    rebuild_candidates_for_farba(cur, farba_id)
     cur.execute("SELECT id FROM recipes WHERE source_name=?", ("ALPHA 1111111",))
     recipe_id = cur.fetchone()["id"]
     approve_link(cur, recipe_id=recipe_id, farba_id=farba_id, actor="admin", origin="manual", reason="test")
@@ -223,6 +226,29 @@ def test_manual_link_unlink_keeps_audit_and_trace_shows_plans():
     assert cur.fetchone()[0] == 2
     trace2 = farba_trace(cur, farba_id)
     assert trace2["composition_available"] is False
+
+
+def test_preview_stores_file_bytes_in_db():
+    conn = _db()
+    cur = conn.cursor()
+    preview = create_preview(cur, _files(), created_by="admin")
+    files = load_batch_files(cur, preview["batch_id"])
+    names = {name for name, _raw in files}
+    assert "Recipe.txt" in names
+    assert all(raw for _name, raw in files)
+
+
+def test_enqueue_commit_marks_batch_as_committing():
+    conn = _db()
+    cur = conn.cursor()
+    preview = create_preview(cur, _files(), created_by="admin")
+    job = enqueue_commit(cur, preview["batch_id"], actor="admin")
+    assert job["status"] == "queued"
+    assert job["kind"] == "commit_import"
+    cur.execute("SELECT status FROM recipe_import_batches WHERE id=?", (preview["batch_id"],))
+    assert cur.fetchone()["status"] == "committing"
+    stored = get_job(cur, job["id"])
+    assert stored["batch_id"] == preview["batch_id"]
 
 
 def test_tv_similarity_missing_component_and_complete_linkage():

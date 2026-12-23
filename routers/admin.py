@@ -379,11 +379,13 @@ def import_farby(
                     status_code=303,
                 )
             try:
-                from services.recipes.matching import rebuild_candidates
+                from services.recipes.jobs import enqueue_rebuild, start_job_thread
 
-                rebuild_candidates(cur)
+                job = enqueue_rebuild(cur, actor=request.session.get("username") or "admin")
+                conn.commit()
+                start_job_thread(int(job["id"]))
             except Exception:  # noqa: BLE001
-                pass
+                conn.commit()
             conn.commit()
             return RedirectResponse(
                 f"/admin?success={quote(report.as_text())}",

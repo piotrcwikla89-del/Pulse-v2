@@ -8,9 +8,17 @@ from starlette.requests import Request
 
 from dependencies import get_db, require_admin, require_auth
 from helpers import render_template
-from services.recipes.importer import commit_batch, create_preview, get_batch, list_batches
+from services.recipes.importer import create_preview, get_batch, list_batches
+from services.recipes.jobs import (
+    active_job,
+    enqueue_commit,
+    enqueue_rebuild,
+    get_job,
+    kick_pending_jobs,
+    latest_job_for_batch,
+    start_job_thread,
+)
 from services.recipes.links import approve_link, link_history, unlink
-from services.recipes.matching import rebuild_candidates
 from services.recipes.queries import STATUS_LABELS, list_recipes, recipe_detail, registry_counts
 from services.recipes.schema import ensure_recipe_tables
 from services.recipes.similarity import build_groups, set_threshold
@@ -31,6 +39,8 @@ def admin_recipes(
 ):
     cur = conn.cursor()
     ensure_recipe_tables(cur)
+    kick_pending_jobs(cur)
+    conn.commit()
     listing = list_recipes(cur, q=q, status=status)
     return render_template(
         "admin_recipes.html",
@@ -44,6 +54,7 @@ def admin_recipes(
             "status": status,
             "status_labels": STATUS_LABELS,
             "batches": list_batches(cur),
+            "job": active_job(cur),
             "error": error,
             "success": success,
         },
@@ -80,12 +91,20 @@ def admin_recipe_import_detail(
     error: str = Query(""),
 ):
     cur = conn.cursor()
+    kick_pending_jobs(cur)
+    conn.commit()
     batch = get_batch(cur, batch_id)
     if not batch:
         return RedirectResponse("/admin/receptury?error=Nie+znaleziono+importu", status_code=303)
     return render_template(
         "admin_recipe_import.html",
-        {"user": admin, "batch": batch, "error": error},
+        {
+            "user": admin,
+            "batch": batch,
+            "job": latest_job_for_batch(cur, batch_id),
+            "error": error,
+            "success": request.query_params.get("success") or "",
+        },
     )
 
 
@@ -98,9 +117,9 @@ def admin_recipe_import_commit(
 ):
     cur = conn.cursor()
     try:
-        report = commit_batch(cur, batch_id, actor=admin["username"])
-        rebuild_candidates(cur)
+        job = enqueue_commit(cur, batch_id, actor=admin["username"])
         conn.commit()
+        start_job_thread(int(job["id"]))
     except Exception as exc:  # noqa: BLE001
         conn.rollback()
         return RedirectResponse(
@@ -108,7 +127,7 @@ def admin_recipe_import_commit(
             status_code=303,
         )
     return RedirectResponse(
-        f"/admin/receptury/import/{batch_id}?success=1",
+        f"/admin/receptury/import/{batch_id}?job={job['id']}",
         status_code=303,
     )
 
@@ -167,9 +186,14 @@ def admin_rebuild_candidates(
     conn=Depends(get_db),
 ):
     cur = conn.cursor()
-    rebuild_candidates(cur)
-    conn.commit()
-    return RedirectResponse("/admin/receptury?success=Przeliczono+kandydatow", status_code=303)
+    try:
+        job = enqueue_rebuild(cur, actor=admin["username"])
+        conn.commit()
+        start_job_thread(int(job["id"]))
+    except Exception as exc:  # noqa: BLE001
+        conn.rollback()
+        return RedirectResponse(f"/admin/receptury?error={exc}", status_code=303)
+    return RedirectResponse(f"/admin/receptury?job={job['id']}", status_code=303)
 
 
 @router.post("/admin/receptury/link")
@@ -223,6 +247,36 @@ def admin_recipe_unlink(
     if return_to.startswith("/"):
         return RedirectResponse(return_to, status_code=303)
     return RedirectResponse("/admin/receptury", status_code=303)
+
+
+@router.get("/api/receptury/jobs/{job_id}")
+def api_recipe_job(
+    job_id: int,
+    admin=Depends(require_admin),
+    conn=Depends(get_db),
+):
+    cur = conn.cursor()
+    kick_pending_jobs(cur)
+    conn.commit()
+    job = get_job(cur, job_id)
+    if not job:
+        return JSONResponse({"ok": False, "error": "not_found"}, status_code=404)
+    job["ok"] = True
+    return JSONResponse(job)
+
+
+@router.get("/api/receptury/active-job")
+def api_recipe_active_job(
+    admin=Depends(require_admin),
+    conn=Depends(get_db),
+):
+    cur = conn.cursor()
+    kick_pending_jobs(cur)
+    conn.commit()
+    job = active_job(cur)
+    if not job:
+        return JSONResponse({"ok": True, "job": None})
+    return JSONResponse({"ok": True, "job": job})
 
 
 @router.get("/api/farba/{farba_id}/trace")

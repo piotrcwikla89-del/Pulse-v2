@@ -83,7 +83,7 @@ def list_recipes(
         sql += """
             AND (
                 source_name LIKE ?
-                OR IFNULL(description,'') LIKE ?
+                OR COALESCE(description,'') LIKE ?
                 OR id IN (SELECT recipe_id FROM recipe_identifiers WHERE value LIKE ?)
             )
         """

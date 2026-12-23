@@ -24,6 +24,20 @@
     {% if error %}<div class="alert alert-danger">{{ error }}</div>{% endif %}
     {% if success %}<div class="alert alert-success">{{ success }}</div>{% endif %}
 
+    <div id="job-panel" class="card border-primary mb-3 {% if not job %}d-none{% endif %}">
+        <div class="card-body">
+            <div class="d-flex justify-content-between">
+                <strong>Zadanie w tle</strong>
+                <span id="job-pct">{{ job.pct if job else 0 }}%</span>
+            </div>
+            <div class="progress my-2" style="height: 10px;">
+                <div id="job-bar" class="progress-bar progress-bar-striped progress-bar-animated" style="width: {{ job.pct if job else 0 }}%"></div>
+            </div>
+            <div id="job-stage" class="small">{{ job.stage if job else '' }}</div>
+            <div id="job-detail" class="small text-muted">{{ job.detail if job else '' }}</div>
+        </div>
+    </div>
+
     <div class="row g-3 mb-3">
         <div class="col-md-2"><div class="card"><div class="card-body py-2"><div class="small text-muted">Receptury</div><strong>{{ counts.recipes }}</strong></div></div></div>
         <div class="col-md-2"><div class="card"><div class="card-body py-2"><div class="small text-muted">Składniki</div><strong>{{ counts.ingredients }}</strong></div></div></div>
@@ -127,7 +141,7 @@
                         <td>{{ b.created_by }}</td>
                         <td>{{ b.status }}</td>
                         <td>{{ b.records_read }}</td>
-                        <td><a href="/admin/receptury/import/{{ b.id }}">Raport</a></td>
+                        <td><a href="/admin/receptury/import/{{ b.id }}">{% if b.status == 'committing' %}Status{% else %}Raport{% endif %}</a></td>
                     </tr>
                 {% else %}
                     <tr><td colspan="6" class="text-muted p-3">Brak importów.</td></tr>
@@ -137,5 +151,45 @@
         </div>
     </div>
 </div>
+<script>
+(function () {
+    const panel = document.getElementById('job-panel');
+    const bar = document.getElementById('job-bar');
+    const pctEl = document.getElementById('job-pct');
+    const stageEl = document.getElementById('job-stage');
+    const detailEl = document.getElementById('job-detail');
+    let jobId = {{ job.id if job else 'null' }};
+    const jobStatus = {{ (job.status if job else '')|tojson }};
+    const params = new URLSearchParams(window.location.search);
+    if (!jobId && params.get('job')) jobId = Number(params.get('job'));
+    if (!jobId) return;
+    const watching = params.get('job') || jobStatus === 'queued' || jobStatus === 'running' || jobStatus === 'error';
+    if (!watching) return;
+    panel.classList.remove('d-none');
+    if (jobStatus === 'error') return;
+    async function poll() {
+        const res = await fetch('/api/receptury/jobs/' + jobId);
+        const data = await res.json();
+        if (!data.ok) return;
+        bar.style.width = (data.pct || 0) + '%';
+        pctEl.textContent = (data.pct || 0) + '%';
+        if (stageEl) stageEl.textContent = data.stage || '';
+        detailEl.textContent = data.detail || data.stage || '';
+        if (data.status === 'done') {
+            if ((params.get('success') || '').indexOf('Zakonczono') !== -1) return;
+            window.location.href = '/admin/receptury?success=Zakonczono+zadanie+w+tle';
+            return;
+        }
+        if (data.status === 'error') {
+            detailEl.textContent = data.error || 'Błąd zadania';
+            bar.classList.remove('progress-bar-animated');
+            bar.classList.add('bg-danger');
+            return;
+        }
+        setTimeout(poll, 1200);
+    }
+    poll();
+})();
+</script>
 </body>
 </html>

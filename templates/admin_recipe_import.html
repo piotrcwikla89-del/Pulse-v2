@@ -14,7 +14,25 @@
         <a href="/admin/receptury" class="btn btn-secondary btn-sm">Wróć do rejestru</a>
     </div>
     {% if error %}<div class="alert alert-danger">{{ error }}</div>{% endif %}
-    <p>Status: <strong>{{ batch.status }}</strong> · {{ batch.created_by }} · {{ batch.created_at }}</p>
+    {% if success %}<div class="alert alert-success">Import zatwierdzony.</div>{% endif %}
+    <p>Status: <strong id="batch-status">{{ batch.status }}</strong> · {{ batch.created_by }} · {{ batch.created_at }}</p>
+
+    <div id="job-panel" class="card border-primary mb-3 {% if batch.status != 'committing' and not (job and job.status in ['queued', 'running', 'error']) %}d-none{% endif %}">
+        <div class="card-body">
+            <div class="d-flex justify-content-between">
+                <strong>Postęp zadania w tle</strong>
+                <span id="job-pct">{{ job.pct if job else 0 }}%</span>
+            </div>
+            <div class="progress my-2" style="height: 12px;">
+                <div id="job-bar" class="progress-bar progress-bar-striped progress-bar-animated" style="width: {{ job.pct if job else 0 }}%"></div>
+            </div>
+            <div id="job-stage" class="small">{{ job.stage if job else 'kolejka' }}</div>
+            <div id="job-detail" class="small text-muted">{{ job.detail if job else 'Oczekiwanie na start' }}</div>
+            {% if job and job.status == 'error' %}
+            <div class="alert alert-danger mt-2 mb-0">{{ job.error }}</div>
+            {% endif %}
+        </div>
+    </div>
 
     <div class="card mb-3">
         <div class="card-header">Pliki</div>
@@ -79,7 +97,10 @@
     <form method="post" action="/admin/receptury/import/{{ batch.id }}/commit">
         <button class="btn btn-success" {% if not summary.can_commit %}disabled{% endif %}>Zatwierdź import</button>
         {% if not summary.can_commit %}<span class="text-muted ms-2">Zatwierdzenie wymaga kompletnego i poprawnego zestawu.</span>{% endif %}
+        <div class="form-text">Zatwierdzenie działa w tle. Możesz zostać na tej stronie i obserwować postęp.</div>
     </form>
+    {% elif batch.status == 'committing' %}
+    <div class="alert alert-info">Import jest zapisywany w tle. Nie zamykaj tej karty, jeśli chcesz śledzić postęp — samo zadanie i tak dokończy się na serwerze.</div>
     {% elif batch.report %}
     <div class="card">
         <div class="card-header">Raport po imporcie</div>
@@ -89,5 +110,45 @@
     </div>
     {% endif %}
 </div>
+<script>
+(function () {
+    const panel = document.getElementById('job-panel');
+    const bar = document.getElementById('job-bar');
+    const pctEl = document.getElementById('job-pct');
+    const stageEl = document.getElementById('job-stage');
+    const detailEl = document.getElementById('job-detail');
+    let jobId = {{ job.id if job else 'null' }};
+    const jobStatus = {{ (job.status if job else '')|tojson }};
+    const params = new URLSearchParams(window.location.search);
+    if (!jobId && params.get('job')) jobId = Number(params.get('job'));
+    if (!jobId) return;
+    const watching = params.get('job') || jobStatus === 'queued' || jobStatus === 'running' || jobStatus === 'error';
+    if (!watching) return;
+    panel.classList.remove('d-none');
+    if (jobStatus === 'error') return;
+    async function poll() {
+        const res = await fetch('/api/receptury/jobs/' + jobId);
+        const data = await res.json();
+        if (!data.ok) return;
+        bar.style.width = (data.pct || 0) + '%';
+        pctEl.textContent = (data.pct || 0) + '%';
+        stageEl.textContent = data.stage || '';
+        detailEl.textContent = data.detail || '';
+        if (data.status === 'done') {
+            if (params.get('success') === '1') return;
+            window.location.href = '/admin/receptury/import/{{ batch.id }}?success=1';
+            return;
+        }
+        if (data.status === 'error') {
+            detailEl.textContent = data.error || 'Błąd zadania';
+            bar.classList.remove('progress-bar-animated');
+            bar.classList.add('bg-danger');
+            return;
+        }
+        setTimeout(poll, 1000);
+    }
+    poll();
+})();
+</script>
 </body>
 </html>

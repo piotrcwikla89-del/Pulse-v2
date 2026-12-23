@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from services.recipes.dbutil import row_get, rows_dict
+from services.recipes.dbutil import bulk_execute, row_get, rows_dict
 from services.recipes.identity import (
     artwork_tokens,
     exact_name,
@@ -96,11 +96,24 @@ def classify(name_reasons: list[str], artwork_state: str) -> str:
     return "none"
 
 
-def rebuild_candidates(cur) -> int:
-    ensure_recipe_tables(cur)
-    cur.execute("DELETE FROM recipe_warehouse_candidates")
-    cur.execute("SELECT id, pantone, artwork FROM farby")
-    paints = rows_dict(cur.fetchall())
+_SEPS = str.maketrans({"-": " ", "_": " ", "/": " ", ".": " "})
+
+
+def _grams(value: str) -> list[str]:
+    if not value:
+        return []
+    size = 2 if len(value) < 6 else 3
+    if len(value) < size:
+        return [value]
+    return [value[i : i + size] for i in range(len(value) - size + 1)]
+
+
+def _sep_key(value: str) -> str:
+    folded = whitespace_fold(value).casefold()
+    return " ".join(folded.translate(_SEPS).split())
+
+
+def _build_recipe_index(cur) -> dict[str, Any]:
     cur.execute("SELECT id, source_name, description FROM recipes")
     recipes = rows_dict(cur.fetchall())
     cur.execute("SELECT recipe_id, value FROM recipe_identifiers WHERE kind='artwork_token'")
@@ -108,56 +121,180 @@ def rebuild_candidates(cur) -> int:
     for row in cur.fetchall():
         tokens_by_recipe.setdefault(row_get(row, "recipe_id"), []).append(row_get(row, "value"))
 
-    inserted = 0
-    for paint in paints:
-        wh_name = exact_name(paint.get("pantone"))
-        wh_art = exact_name(paint.get("artwork") or "")
-        scored = []
-        for recipe in recipes:
-            r_name = exact_name(recipe.get("source_name"))
-            n_reasons = name_signals(wh_name, r_name)
-            art_state, art_reasons = artwork_signals(
-                wh_art,
-                r_name,
-                exact_name(recipe.get("description") or ""),
-                tokens_by_recipe.get(recipe["id"], []),
+    by_id = {recipe["id"]: recipe for recipe in recipes}
+    by_exact: dict[str, list[int]] = {}
+    by_case: dict[str, list[int]] = {}
+    by_fold: dict[str, list[int]] = {}
+    by_sep: dict[str, list[int]] = {}
+    by_artwork: dict[str, list[int]] = {}
+    by_prefix: dict[str, list[int]] = {}
+    by_gram: dict[str, list[int]] = {}
+    folded_names: list[tuple[int, str, int]] = []
+    for recipe in recipes:
+        recipe_id = recipe["id"]
+        name = exact_name(recipe.get("source_name"))
+        by_exact.setdefault(name, []).append(recipe_id)
+        by_case.setdefault(name.casefold(), []).append(recipe_id)
+        folded = whitespace_fold(name).casefold()
+        by_fold.setdefault(folded, []).append(recipe_id)
+        by_sep.setdefault(_sep_key(name), []).append(recipe_id)
+        folded_names.append((recipe_id, folded, len(folded)))
+        for gram in _grams(folded):
+            by_gram.setdefault(gram, []).append(recipe_id)
+        for i in range(1, len(folded) + 1):
+            by_prefix.setdefault(folded[:i], []).append(recipe_id)
+        tokens = list(
+            dict.fromkeys(
+                [
+                    *tokens_by_recipe.get(recipe_id, []),
+                    *artwork_tokens(name, recipe.get("description")),
+                ]
             )
-            match_class = classify(n_reasons, art_state)
-            if match_class == "none":
+        )
+        recipe["_tokens"] = tokens
+        recipe["_folded"] = folded
+        for token in tokens:
+            by_artwork.setdefault(token, []).append(recipe_id)
+            stripped = token.strip()
+            if stripped != token:
+                by_artwork.setdefault(stripped, []).append(recipe_id)
+    return {
+        "recipes": recipes,
+        "by_id": by_id,
+        "by_exact": by_exact,
+        "by_case": by_case,
+        "by_fold": by_fold,
+        "by_sep": by_sep,
+        "by_artwork": by_artwork,
+        "folded_names": folded_names,
+        "by_prefix": by_prefix,
+        "by_gram": by_gram,
+        "tokens_by_recipe": tokens_by_recipe,
+    }
+
+
+def _candidate_recipe_ids(paint_name: str, paint_artwork: str, index: dict[str, Any]) -> set[int]:
+    ids: set[int] = set()
+    ids.update(index["by_exact"].get(paint_name, []))
+    ids.update(index["by_case"].get(paint_name.casefold(), []))
+    folded = whitespace_fold(paint_name).casefold()
+    ids.update(index["by_fold"].get(folded, []))
+    ids.update(index["by_sep"].get(_sep_key(paint_name), []))
+    for token in warehouse_artwork_tokens(paint_artwork):
+        ids.update(index["by_artwork"].get(token, []))
+        ids.update(index["by_artwork"].get(token.strip(), []))
+    if folded:
+        ids.update(index["by_prefix"].get(folded, []))
+        for i in range(1, len(folded)):
+            ids.update(index["by_fold"].get(folded[:i], []))
+        gram_hits: dict[int, int] = {}
+        seen_grams = set()
+        grams = _grams(folded)
+        for gram in grams:
+            if gram in seen_grams:
                 continue
-            scored.append((recipe, match_class, n_reasons, art_state, art_reasons))
-        classes = {item[1] for item in scored}
-        multi = len(scored) > 1
-        for recipe, match_class, n_reasons, art_state, art_reasons in scored:
-            final_class = "ambiguous" if multi and match_class in ("exact", "probable") else match_class
-            if multi and match_class == "conflict":
-                final_class = "conflict"
-            reasons = n_reasons + art_reasons
-            if multi:
-                reasons.append(f"wielu kandydatów: {len(scored)}")
-            cur.execute(
-                """
-                INSERT INTO recipe_warehouse_candidates (
-                    farba_id, recipe_id, match_class, name_score, artwork_match, reasons_json,
-                    warehouse_name, warehouse_artwork, recipe_name, recipe_artwork
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    paint["id"],
-                    recipe["id"],
-                    final_class,
-                    100.0 if any(r.startswith("dokładna") for r in n_reasons) else 70.0,
-                    art_state,
-                    json.dumps(reasons, ensure_ascii=False),
-                    wh_name,
-                    wh_art,
-                    recipe.get("source_name"),
-                    ", ".join(tokens_by_recipe.get(recipe["id"], [])),
-                ),
+            seen_grams.add(gram)
+            for recipe_id in index["by_gram"].get(gram, []):
+                gram_hits[recipe_id] = gram_hits.get(recipe_id, 0) + 1
+        min_hits = 1 if len(grams) <= 2 else 2
+        ids.update(recipe_id for recipe_id, hits in gram_hits.items() if hits >= min_hits)
+    return ids
+
+
+def _score_paint(paint: dict[str, Any], index: dict[str, Any]) -> list[tuple]:
+    wh_name = exact_name(paint.get("pantone"))
+    wh_art = exact_name(paint.get("artwork") or "")
+    scored = []
+    for recipe_id in _candidate_recipe_ids(wh_name, wh_art, index):
+        recipe = index["by_id"][recipe_id]
+        r_name = exact_name(recipe.get("source_name"))
+        n_reasons = name_signals(wh_name, r_name)
+        art_state, art_reasons = artwork_signals(
+            wh_art,
+            r_name,
+            exact_name(recipe.get("description") or ""),
+            index["tokens_by_recipe"].get(recipe_id, []),
+        )
+        match_class = classify(n_reasons, art_state)
+        if match_class == "none":
+            continue
+        scored.append((recipe, match_class, n_reasons, art_state, art_reasons, wh_name, wh_art))
+    return scored
+
+
+def _candidate_rows(paint: dict[str, Any], scored: list[tuple], index: dict[str, Any]) -> list[tuple]:
+    multi = len(scored) > 1
+    rows = []
+    for recipe, match_class, n_reasons, art_state, art_reasons, wh_name, wh_art in scored:
+        final_class = "ambiguous" if multi and match_class in ("exact", "probable") else match_class
+        if multi and match_class == "conflict":
+            final_class = "conflict"
+        reasons = n_reasons + art_reasons
+        if multi:
+            reasons.append(f"wielu kandydatów: {len(scored)}")
+        rows.append(
+            (
+                paint["id"],
+                recipe["id"],
+                final_class,
+                100.0 if any(r.startswith("dokładna") for r in n_reasons) else 70.0,
+                art_state,
+                json.dumps(reasons, ensure_ascii=False),
+                wh_name,
+                wh_art,
+                recipe.get("source_name"),
+                ", ".join(index["tokens_by_recipe"].get(recipe["id"], [])),
             )
-            inserted += 1
+        )
+    return rows
+
+
+_CANDIDATE_INSERT = """
+INSERT INTO recipe_warehouse_candidates (
+    farba_id, recipe_id, match_class, name_score, artwork_match, reasons_json,
+    warehouse_name, warehouse_artwork, recipe_name, recipe_artwork
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+"""
+
+
+def rebuild_candidates(cur, progress=None) -> int:
+    ensure_recipe_tables(cur)
+    cur.execute("DELETE FROM recipe_warehouse_candidates")
+    cur.execute("SELECT id, pantone, artwork FROM farby")
+    paints = rows_dict(cur.fetchall())
+    index = _build_recipe_index(cur)
+    total = max(len(paints), 1)
+    pending: list[tuple] = []
+    inserted = 0
+    for i, paint in enumerate(paints, start=1):
+        pending.extend(_candidate_rows(paint, _score_paint(paint, index), index))
+        if len(pending) >= 400:
+            bulk_execute(cur, _CANDIDATE_INSERT, pending)
+            inserted += len(pending)
+            pending = []
+        if progress is not None and (i == 1 or i % 25 == 0 or i == len(paints)):
+            progress("magazyn", f"Dopasowanie magazynu {i}/{len(paints)}", i, total)
+    if pending:
+        bulk_execute(cur, _CANDIDATE_INSERT, pending)
+        inserted += len(pending)
     _refresh_link_warehouse_state(cur)
     return inserted
+
+
+def rebuild_candidates_for_farba(cur, farba_id: int) -> int:
+    """Przelicza kandydatów tylko dla jednej pozycji magazynu."""
+
+    ensure_recipe_tables(cur)
+    cur.execute("SELECT id, pantone, artwork FROM farby WHERE id=?", (farba_id,))
+    row = cur.fetchone()
+    if not row:
+        return 0
+    paint = rows_dict([row])[0]
+    cur.execute("DELETE FROM recipe_warehouse_candidates WHERE farba_id=?", (farba_id,))
+    index = _build_recipe_index(cur)
+    rows = _candidate_rows(paint, _score_paint(paint, index), index)
+    bulk_execute(cur, _CANDIDATE_INSERT, rows)
+    return len(rows)
 
 
 def _refresh_link_warehouse_state(cur) -> None:

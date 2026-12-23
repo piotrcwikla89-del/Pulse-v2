@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from helpers import get_base_path
-from services.recipes.dbutil import row_dict, row_get, rows_dict
+from services.recipes.dbutil import as_bytes, bulk_execute, row_dict, row_get, rows_dict
 from services.recipes.identity import (
     artwork_tokens,
     exact_name,
@@ -93,8 +93,8 @@ def create_preview(cur, files: list[tuple[str, bytes]], *, created_by: str) -> d
         cur.execute(
             """
             INSERT INTO recipe_import_files (
-                batch_id, filename, detected_type, sha256, byte_size, records_read, stored_path, ignored
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                batch_id, filename, detected_type, sha256, byte_size, records_read, stored_path, ignored, content
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 batch_id,
@@ -105,6 +105,7 @@ def create_preview(cur, files: list[tuple[str, bytes]], *, created_by: str) -> d
                 parsed.records_read,
                 str(stored),
                 1 if parsed.ignored else 0,
+                raw,
             ),
         )
     summary["batch_id"] = batch_id
@@ -119,13 +120,21 @@ def create_preview(cur, files: list[tuple[str, bytes]], *, created_by: str) -> d
 
 def load_batch_files(cur, batch_id: int) -> list[tuple[str, bytes]]:
     cur.execute(
-        "SELECT filename, stored_path FROM recipe_import_files WHERE batch_id=? ORDER BY id",
+        "SELECT filename, stored_path, content FROM recipe_import_files WHERE batch_id=? ORDER BY id",
         (batch_id,),
     )
     files = []
     for row in cur.fetchall():
-        path = Path(row_get(row, "stored_path") or "")
-        files.append((row_get(row, "filename") or path.name, path.read_bytes()))
+        filename = row_get(row, "filename") or "upload.bin"
+        raw = as_bytes(row_get(row, "content"))
+        if raw is None:
+            path = Path(row_get(row, "stored_path") or "")
+            if not path.is_file():
+                raise ValueError(
+                    f"Brak treści pliku {filename}. Wgraj zestaw ponownie — podgląd musi być zapisany w bazie."
+                )
+            raw = path.read_bytes()
+        files.append((filename, raw))
     return files
 
 
@@ -281,7 +290,7 @@ def build_preview_summary(cur, analysis: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def commit_batch(cur, batch_id: int, *, actor: str) -> dict[str, Any]:
+def commit_batch(cur, batch_id: int, *, actor: str, progress=None) -> dict[str, Any]:
     ensure_recipe_tables(cur)
     cur.execute("SELECT * FROM recipe_import_batches WHERE id=?", (batch_id,))
     batch = cur.fetchone()
@@ -290,14 +299,20 @@ def commit_batch(cur, batch_id: int, *, actor: str) -> dict[str, Any]:
     status = row_get(batch, "status")
     if status == "committed":
         return _loads(row_get(batch, "report_json"), {"batch_id": batch_id, "status": "committed"})
-    if status != "preview":
+    if status not in ("preview", "committing"):
         raise ValueError("Ten import nie oczekuje na zatwierdzenie")
 
+    def _progress(stage: str, detail: str, current: int, total: int) -> None:
+        if progress is not None:
+            progress(stage, detail, current, total)
+
+    _progress("pliki", "Odczyt zapisanych plików źródłowych", 0, 1)
     files = load_batch_files(cur, batch_id)
     analysis = parse_upload_set(files)
     if not analysis["complete"]:
         raise ValueError("Zestaw jest niekompletny albo zawiera błędy — import wstrzymany")
 
+    cache = _load_commit_cache(cur)
     stats = {
         "recipes_new": 0,
         "recipes_updated": 0,
@@ -316,19 +331,35 @@ def commit_batch(cur, batch_id: int, *, actor: str) -> dict[str, Any]:
     for row in cur.fetchall():
         file_ids[row_get(row, "filename")] = row_get(row, "id")
 
-    source_ids: dict[tuple[str, int], int] = {}
+    source_rows = []
     for parsed in analysis["files"]:
         file_id = file_ids.get(parsed.filename)
         for item in parsed.records:
             fp = item.get("fingerprint") or f"{parsed.sha256}:{item['line_no']}"
-            cur.execute(
-                """
-                INSERT INTO recipe_source_records (batch_id, file_id, line_no, record_type, fingerprint, raw_json)
-                VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (batch_id, file_id, item["line_no"], parsed.detected_type, fp, _json(item["fields"])),
+            source_rows.append(
+                (batch_id, file_id, item["line_no"], parsed.detected_type, fp, _json(item["fields"]))
             )
-            source_ids[(parsed.filename, item["line_no"])] = int(cur.lastrowid)
+    _progress("zrodlo", f"Zapis rekordów źródłowych ({len(source_rows)})", 0, max(len(source_rows), 1))
+    bulk_execute(
+        cur,
+        """
+        INSERT INTO recipe_source_records (batch_id, file_id, line_no, record_type, fingerprint, raw_json)
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        source_rows,
+    )
+    source_ids: dict[tuple[str, int], int] = {}
+    cur.execute(
+        """
+        SELECT r.id, f.filename, r.line_no
+        FROM recipe_source_records r
+        JOIN recipe_import_files f ON f.id = r.file_id
+        WHERE r.batch_id=?
+        """,
+        (batch_id,),
+    )
+    for row in cur.fetchall():
+        source_ids[(row_get(row, "filename"), int(row_get(row, "line_no")))] = int(row_get(row, "id"))
 
     catalog_groups = []
     mod_groups = []
@@ -367,50 +398,56 @@ def commit_batch(cur, batch_id: int, *, actor: str) -> dict[str, Any]:
             )
             stats["conflicts"] += 1
 
-    for name, groups in catalog_by_name.items():
+    catalog_total = max(len(catalog_by_name), 1)
+    for index, (name, groups) in enumerate(catalog_by_name.items(), start=1):
+        if index == 1 or index % 200 == 0 or index == catalog_total:
+            _progress("katalog", f"Katalog receptur {index}/{catalog_total}", index, catalog_total)
         group = groups[-1]
-        created = _ensure_recipe(cur, name, group.description, batch_id, "catalog")
+        created = _ensure_recipe(cur, name, group.description, batch_id, "catalog", cache)
         stats["recipes_new" if created else "recipes_updated"] += 1
-        _store_identifiers(cur, name, group.description)
+        _store_identifiers(cur, name, group.description, cache)
         for component in group.components:
-            if _ensure_ingredient(cur, component["code"], component["description"], batch_id):
+            if _ensure_ingredient(cur, component["code"], component["description"], batch_id, cache):
                 stats["ingredients_new"] += 1
         if name in conflicted_names:
             _set_recipe_status(cur, name, "identity_conflict", "incomplete")
+            cache["recipes"][name]["status"] = "identity_conflict"
             continue
-        if _append_version(cur, name, group, batch_id):
+        if _append_version(cur, name, group, batch_id, cache):
             stats["versions_new"] += 1
 
     for group in mod_groups:
-        created = _ensure_recipe(cur, group.source_name, group.description, batch_id, "mod")
+        created = _ensure_recipe(cur, group.source_name, group.description, batch_id, "mod", cache)
         if created:
             stats["recipes_new"] += 1
-        _store_identifiers(cur, group.source_name, group.description)
+        _store_identifiers(cur, group.source_name, group.description, cache)
         for component in group.components:
-            if _ensure_ingredient(cur, component["code"], component["description"], batch_id):
+            if _ensure_ingredient(cur, component["code"], component["description"], batch_id, cache):
                 stats["ingredients_new"] += 1
         if group.source_name in conflicted_names:
             continue
-        if _append_version(cur, group.source_name, group, batch_id):
+        if _append_version(cur, group.source_name, group, batch_id, cache):
             stats["versions_new"] += 1
 
-    recipe_ids = {
-        row_get(r, "source_name"): row_get(r, "id")
-        for r in _fetchall(cur, "SELECT id, source_name FROM recipes")
-    }
+    recipe_ids = {name: rec["id"] for name, rec in cache["recipes"].items()}
 
     pending_mix: list[dict[str, Any]] = []
+    history_total = max(sum(len(parsed.records) for parsed in type10_files), 1)
+    history_done = 0
     for parsed in type10_files:
         for item in parsed.records:
+            history_done += 1
+            if history_done == 1 or history_done % 400 == 0 or history_done == history_total:
+                _progress("historia", f"Historia dozowania {history_done}/{history_total}", history_done, history_total)
             fields = item["fields"]
             name = exact_name(fields[6])
             if name:
-                created = _ensure_recipe(cur, name, "", batch_id, "history")
+                created = _ensure_recipe(cur, name, "", batch_id, "history", cache)
                 if created:
                     stats["recipes_new"] += 1
-                    recipe_ids[name] = _recipe_id(cur, name)
-                _store_identifiers(cur, name, "")
-            if _ensure_ingredient(cur, fields[9].strip(), "", batch_id):
+                    recipe_ids[name] = cache["recipes"][name]["id"]
+                _store_identifiers(cur, name, "", cache)
+            if _ensure_ingredient(cur, fields[9].strip(), "", batch_id, cache):
                 stats["ingredients_new"] += 1
             inserted = _upsert_dispense_line(
                 cur,
@@ -419,6 +456,7 @@ def commit_batch(cur, batch_id: int, *, actor: str) -> dict[str, Any]:
                 recipe_ids.get(name),
                 source_ids.get((parsed.filename, item["line_no"])),
                 batch_id,
+                cache,
             )
             if inserted:
                 stats["history_new"] += 1
@@ -430,10 +468,10 @@ def commit_batch(cur, batch_id: int, *, actor: str) -> dict[str, Any]:
             fields = item["fields"]
             name = exact_name(fields[6])
             if name:
-                created = _ensure_recipe(cur, name, "", batch_id, "history")
+                created = _ensure_recipe(cur, name, "", batch_id, "history", cache)
                 if created:
                     stats["recipes_new"] += 1
-                    recipe_ids[name] = _recipe_id(cur, name)
+                    recipe_ids[name] = cache["recipes"][name]["id"]
             pending_mix.append(
                 {
                     "fields": fields,
@@ -443,8 +481,10 @@ def commit_batch(cur, batch_id: int, *, actor: str) -> dict[str, Any]:
                 }
             )
 
+    _progress("mieszanie", f"Zdarzenia mieszania ({len(pending_mix)})", 0, max(len(pending_mix), 1))
     _link_mix_events(cur, pending_mix, stats)
     _refresh_history_counts(cur)
+    _progress("zapis", "Kończenie zapisu receptur", 1, 1)
 
     if catalog_groups:
         catalog_names = set(catalog_by_name)
@@ -498,19 +538,79 @@ def _fetchall(cur, sql: str, params: tuple = ()):
     return cur.fetchall()
 
 
+def _load_commit_cache(cur) -> dict[str, Any]:
+    recipes = {}
+    for row in _fetchall(cur, "SELECT id, source_name, description, source_summary, status, current_version_id FROM recipes"):
+        recipes[row_get(row, "source_name")] = {
+            "id": row_get(row, "id"),
+            "description": row_get(row, "description"),
+            "source_summary": row_get(row, "source_summary") or "",
+            "status": row_get(row, "status"),
+            "current_version_id": row_get(row, "current_version_id"),
+        }
+    ingredients = {}
+    for row in _fetchall(cur, "SELECT id, code, description FROM recipe_ingredients"):
+        ingredients[row_get(row, "code")] = {
+            "id": row_get(row, "id"),
+            "description": row_get(row, "description"),
+        }
+    identifiers = set()
+    for row in _fetchall(cur, "SELECT recipe_id, kind, value, source FROM recipe_identifiers"):
+        identifiers.add(
+            (
+                row_get(row, "recipe_id"),
+                row_get(row, "kind"),
+                row_get(row, "value"),
+                row_get(row, "source"),
+            )
+        )
+    versions: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    for row in _fetchall(
+        cur,
+        "SELECT id, recipe_id, composition_hash, version_no FROM recipe_versions ORDER BY recipe_id, version_no",
+    ):
+        versions[row_get(row, "recipe_id")].append(
+            {
+                "id": row_get(row, "id"),
+                "composition_hash": row_get(row, "composition_hash"),
+                "version_no": row_get(row, "version_no"),
+            }
+        )
+    fingerprints = {row_get(row, "fingerprint") for row in _fetchall(cur, "SELECT fingerprint FROM dispense_lines")}
+    batches = {}
+    for row in _fetchall(cur, "SELECT id, source_batch_id FROM dispense_batches"):
+        batches[row_get(row, "source_batch_id")] = row_get(row, "id")
+    return {
+        "recipes": recipes,
+        "ingredients": ingredients,
+        "identifiers": identifiers,
+        "versions": versions,
+        "fingerprints": fingerprints,
+        "dispense_batches": batches,
+    }
+
+
 def _recipe_id(cur, name: str) -> int | None:
     cur.execute("SELECT id FROM recipes WHERE source_name=?", (name,))
     row = cur.fetchone()
     return row_get(row, "id") if row else None
 
 
-def _ensure_recipe(cur, name: str, description: str, batch_id: int, source: str) -> bool:
-    cur.execute("SELECT id, description, source_summary FROM recipes WHERE source_name=?", (name,))
-    row = cur.fetchone()
+def _ensure_recipe(cur, name: str, description: str, batch_id: int, source: str, cache: dict[str, Any] | None = None) -> bool:
     now = local_datetime_str()
-    if row:
-        desc = description if description.strip() else row_get(row, "description")
-        summary = row_get(row, "source_summary") or ""
+    cached = None if cache is None else cache["recipes"].get(name)
+    if cached is None and cache is None:
+        cur.execute("SELECT id, description, source_summary FROM recipes WHERE source_name=?", (name,))
+        row = cur.fetchone()
+        if row:
+            cached = {
+                "id": row_get(row, "id"),
+                "description": row_get(row, "description"),
+                "source_summary": row_get(row, "source_summary") or "",
+            }
+    if cached:
+        desc = description if description.strip() else cached.get("description")
+        summary = cached.get("source_summary") or ""
         if source not in summary.split(","):
             summary = ",".join([p for p in [summary, source] if p])
         cur.execute(
@@ -519,8 +619,10 @@ def _ensure_recipe(cur, name: str, description: str, batch_id: int, source: str)
             SET description=?, last_seen_batch_id=?, last_updated_at=?, source_summary=?
             WHERE id=?
             """,
-            (desc, batch_id, now, summary, row_get(row, "id")),
+            (desc, batch_id, now, summary, cached["id"]),
         )
+        cached["description"] = desc
+        cached["source_summary"] = summary
         return False
     cur.execute(
         """
@@ -531,6 +633,16 @@ def _ensure_recipe(cur, name: str, description: str, batch_id: int, source: str)
         """,
         (name, description, batch_id, batch_id, now, now, source),
     )
+    recipe_id = int(cur.lastrowid)
+    if cache is not None:
+        cache["recipes"][name] = {
+            "id": recipe_id,
+            "description": description,
+            "source_summary": source,
+            "status": "active",
+            "current_version_id": None,
+        }
+        cache["versions"].setdefault(recipe_id, [])
     return True
 
 
@@ -541,8 +653,10 @@ def _set_recipe_status(cur, name: str, status: str, completeness: str) -> None:
     )
 
 
-def _store_identifiers(cur, name: str, description: str) -> None:
-    recipe_id = _recipe_id(cur, name)
+def _store_identifiers(cur, name: str, description: str, cache: dict[str, Any] | None = None) -> None:
+    recipe_id = None if cache is None else (cache["recipes"].get(name) or {}).get("id")
+    if not recipe_id:
+        recipe_id = _recipe_id(cur, name)
     if not recipe_id:
         return
     pairs = [("source_name", name, "source_name")]
@@ -553,40 +667,52 @@ def _store_identifiers(cur, name: str, description: str) -> None:
     for token in sap_tokens(description, name):
         pairs.append(("sap_token", token, "recipe_description"))
     for kind, value, source in pairs:
-        cur.execute(
-            """
-            SELECT id FROM recipe_identifiers
-            WHERE recipe_id=? AND kind=? AND value=? AND source=?
-            """,
-            (recipe_id, kind, value, source),
-        )
-        if not cur.fetchone():
+        key = (recipe_id, kind, value, source)
+        if cache is not None and key in cache["identifiers"]:
+            continue
+        if cache is None:
             cur.execute(
                 """
-                INSERT INTO recipe_identifiers (recipe_id, kind, value, source, confirmed)
-                VALUES (?, ?, ?, ?, 0)
+                SELECT id FROM recipe_identifiers
+                WHERE recipe_id=? AND kind=? AND value=? AND source=?
                 """,
                 (recipe_id, kind, value, source),
             )
+            if cur.fetchone():
+                continue
+        cur.execute(
+            """
+            INSERT INTO recipe_identifiers (recipe_id, kind, value, source, confirmed)
+            VALUES (?, ?, ?, ?, 0)
+            """,
+            (recipe_id, kind, value, source),
+        )
+        if cache is not None:
+            cache["identifiers"].add(key)
 
 
-def _ensure_ingredient(cur, code: str, description: str, batch_id: int) -> bool:
+def _ensure_ingredient(cur, code: str, description: str, batch_id: int, cache: dict[str, Any] | None = None) -> bool:
     code = (code or "").strip()
     if not code:
         return False
-    cur.execute("SELECT id, description FROM recipe_ingredients WHERE code=?", (code,))
-    row = cur.fetchone()
     now = local_datetime_str()
-    if row:
-        desc = description.strip() or row_get(row, "description")
+    cached = None if cache is None else cache["ingredients"].get(code)
+    if cached is None and cache is None:
+        cur.execute("SELECT id, description FROM recipe_ingredients WHERE code=?", (code,))
+        row = cur.fetchone()
+        if row:
+            cached = {"id": row_get(row, "id"), "description": row_get(row, "description")}
+    if cached:
+        desc = description.strip() or cached.get("description")
         cur.execute(
             """
             UPDATE recipe_ingredients
             SET description=?, last_seen_batch_id=?, last_seen_at=?
             WHERE id=?
             """,
-            (desc, batch_id, now, row_get(row, "id")),
+            (desc, batch_id, now, cached["id"]),
         )
+        cached["description"] = desc
         return False
     cur.execute(
         """
@@ -595,28 +721,41 @@ def _ensure_ingredient(cur, code: str, description: str, batch_id: int) -> bool:
         """,
         (code, description.strip(), batch_id, batch_id),
     )
+    if cache is not None:
+        cache["ingredients"][code] = {"id": int(cur.lastrowid), "description": description.strip()}
     return True
 
 
-def _append_version(cur, name: str, group, batch_id: int) -> bool:
-    recipe_id = _recipe_id(cur, name)
+def _append_version(cur, name: str, group, batch_id: int, cache: dict[str, Any] | None = None) -> bool:
+    recipe_id = None if cache is None else (cache["recipes"].get(name) or {}).get("id")
+    if not recipe_id:
+        recipe_id = _recipe_id(cur, name)
     if not recipe_id:
         return False
-    cur.execute(
-        """
-        SELECT id, composition_hash, version_no FROM recipe_versions
-        WHERE recipe_id=? ORDER BY version_no DESC
-        """,
-        (recipe_id,),
-    )
-    rows = cur.fetchall()
-    if rows and row_get(rows[0], "composition_hash") == group.composition_hash:
+    if cache is not None:
+        rows = list(reversed(cache["versions"].get(recipe_id, [])))
+    else:
+        cur.execute(
+            """
+            SELECT id, composition_hash, version_no FROM recipe_versions
+            WHERE recipe_id=? ORDER BY version_no DESC
+            """,
+            (recipe_id,),
+        )
+        rows = cur.fetchall()
+    latest = rows[0] if rows else None
+    latest_hash = None if latest is None else (latest.get("composition_hash") if isinstance(latest, dict) else row_get(latest, "composition_hash"))
+    latest_id = None if latest is None else (latest.get("id") if isinstance(latest, dict) else row_get(latest, "id"))
+    latest_no = None if latest is None else (latest.get("version_no") if isinstance(latest, dict) else row_get(latest, "version_no"))
+    if latest and latest_hash == group.composition_hash:
         cur.execute(
             "UPDATE recipes SET current_version_id=?, completeness=? WHERE id=?",
-            (row_get(rows[0], "id"), group.completeness, recipe_id),
+            (latest_id, group.completeness, recipe_id),
         )
+        if cache is not None:
+            cache["recipes"][name]["current_version_id"] = latest_id
         return False
-    version_no = (row_get(rows[0], "version_no") + 1) if rows else 1
+    version_no = (latest_no + 1) if latest else 1
     cur.execute(
         """
         INSERT INTO recipe_versions (
@@ -665,20 +804,33 @@ def _append_version(cur, name: str, group, batch_id: int) -> bool:
         """,
         (version_id, group.completeness, local_datetime_str(), recipe_id),
     )
+    if cache is not None:
+        cache["versions"].setdefault(recipe_id, []).append(
+            {"id": version_id, "composition_hash": group.composition_hash, "version_no": version_no}
+        )
+        cache["recipes"][name]["current_version_id"] = version_id
     return True
 
 
-def _upsert_dispense_line(cur, fields, item, recipe_id, source_record_id, batch_id) -> bool:
+def _upsert_dispense_line(cur, fields, item, recipe_id, source_record_id, batch_id, cache: dict[str, Any] | None = None) -> bool:
     fp = item.get("fingerprint")
-    cur.execute("SELECT id FROM dispense_lines WHERE fingerprint=?", (fp,))
-    if cur.fetchone():
-        return False
+    if cache is not None:
+        if fp in cache["fingerprints"]:
+            return False
+    else:
+        cur.execute("SELECT id FROM dispense_lines WHERE fingerprint=?", (fp,))
+        if cur.fetchone():
+            return False
     source_batch_id = fields[7]
-    cur.execute("SELECT id FROM dispense_batches WHERE source_batch_id=?", (source_batch_id,))
-    batch_row = cur.fetchone()
     occurred = _history_dt(fields[1], fields[2])
     parent = fields[5] if fields[5] not in ("", "0") else None
-    if not batch_row:
+    dispense_batch_id = None if cache is None else cache["dispense_batches"].get(source_batch_id)
+    if dispense_batch_id is None and cache is None:
+        cur.execute("SELECT id FROM dispense_batches WHERE source_batch_id=?", (source_batch_id,))
+        batch_row = cur.fetchone()
+        if batch_row:
+            dispense_batch_id = row_get(batch_row, "id")
+    if not dispense_batch_id:
         cur.execute(
             """
             INSERT INTO dispense_batches (
@@ -700,8 +852,9 @@ def _upsert_dispense_line(cur, fields, item, recipe_id, source_record_id, batch_
             ),
         )
         dispense_batch_id = int(cur.lastrowid)
+        if cache is not None:
+            cache["dispense_batches"][source_batch_id] = dispense_batch_id
     else:
-        dispense_batch_id = row_get(batch_row, "id")
         cur.execute(
             """
             UPDATE dispense_batches
@@ -736,6 +889,8 @@ def _upsert_dispense_line(cur, fields, item, recipe_id, source_record_id, batch_
         "UPDATE dispense_batches SET line_count = line_count + 1 WHERE id=?",
         (dispense_batch_id,),
     )
+    if cache is not None:
+        cache["fingerprints"].add(fp)
     return True
 
 
@@ -750,12 +905,14 @@ def _link_mix_events(cur, pending_mix: list[dict[str, Any]], stats: dict[str, in
         by_name[exact_name(batch.get("recipe_name"))].append(batch)
 
     used_batch_ids: set[int] = set()
+    cur.execute("SELECT fingerprint FROM mix_events")
+    existing_mix = {row_get(row, "fingerprint") for row in cur.fetchall()}
     for event in pending_mix:
         fp = event["fingerprint"]
-        cur.execute("SELECT id FROM mix_events WHERE fingerprint=?", (fp,))
-        if cur.fetchone():
+        if fp in existing_mix:
             stats["mix_skipped"] += 1
             continue
+        existing_mix.add(fp)
         fields = event["fields"]
         name = exact_name(fields[6])
         occurred = _history_dt(fields[1], fields[2])
@@ -864,6 +1021,12 @@ def get_batch(cur, batch_id: int) -> dict[str, Any] | None:
     item = row_dict(row)
     item["summary"] = _loads(item.get("summary_json"), {})
     item["report"] = _loads(item.get("report_json"), {})
-    cur.execute("SELECT * FROM recipe_import_files WHERE batch_id=? ORDER BY id", (batch_id,))
+    cur.execute(
+        """
+        SELECT id, batch_id, filename, detected_type, sha256, byte_size, records_read, stored_path, ignored
+        FROM recipe_import_files WHERE batch_id=? ORDER BY id
+        """,
+        (batch_id,),
+    )
     item["files"] = rows_dict(cur.fetchall())
     return item

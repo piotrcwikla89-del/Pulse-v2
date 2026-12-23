@@ -7,7 +7,11 @@ from typing import Any
 
 from services.recipes.dbutil import row_dict, row_get, rows_dict
 from services.recipes.identity import artwork_tokens, exact_name, warehouse_artwork_tokens
-from services.recipes.matching import active_link_for_farba, candidates_for_farba, rebuild_candidates
+from services.recipes.matching import (
+    active_link_for_farba,
+    candidates_for_farba,
+    rebuild_candidates_for_farba,
+)
 from services.recipes.queries import recipe_detail
 from services.recipes.schema import ensure_recipe_tables
 
@@ -103,12 +107,12 @@ def farba_trace(cur, farba_id: int, *, refresh_candidates: bool = False) -> dict
     if refresh_candidates:
         cur.execute("SELECT COUNT(*) FROM recipe_warehouse_candidates WHERE farba_id=?", (farba_id,))
         if int(cur.fetchone()[0] or 0) == 0:
-            rebuild_candidates(cur)
+            rebuild_candidates_for_farba(cur, farba_id)
     link = active_link_for_farba(cur, farba_id)
     recipe = recipe_detail(cur, link["recipe_id"]) if link else None
     candidates = candidates_for_farba(cur, farba_id)
     if not candidates:
-        rebuild_candidates(cur)
+        rebuild_candidates_for_farba(cur, farba_id)
         candidates = candidates_for_farba(cur, farba_id)
         link = active_link_for_farba(cur, farba_id)
         recipe = recipe_detail(cur, link["recipe_id"]) if link else None
