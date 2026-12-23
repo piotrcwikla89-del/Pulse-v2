@@ -19,7 +19,7 @@ from services.recipes.jobs import (
     start_job_thread,
 )
 from services.recipes.links import approve_link, link_history, unlink
-from services.recipes.queries import STATUS_LABELS, list_recipes, recipe_detail, registry_counts
+from services.recipes.queries import SORT_LABELS, STATUS_LABELS, list_recipes, recipe_detail, registry_counts
 from services.recipes.schema import ensure_recipe_tables
 from services.recipes.similarity import build_groups, set_threshold
 from services.recipes.trace import farba_trace
@@ -34,6 +34,9 @@ def admin_recipes(
     conn=Depends(get_db),
     q: str = Query(""),
     status: str = Query(""),
+    letter: str = Query(""),
+    sort: str = Query("name"),
+    page: int = Query(1),
     error: str = Query(""),
     success: str = Query(""),
 ):
@@ -41,7 +44,7 @@ def admin_recipes(
     ensure_recipe_tables(cur)
     kick_pending_jobs(cur)
     conn.commit()
-    listing = list_recipes(cur, q=q, status=status)
+    listing = list_recipes(cur, q=q, status=status, letter=letter, sort=sort, page=page)
     return render_template(
         "admin_recipes.html",
         {
@@ -49,10 +52,20 @@ def admin_recipes(
             "counts": registry_counts(cur),
             "recipes": listing["items"],
             "total": listing["total"],
+            "matched": listing["matched"],
             "empty": listing["empty"],
+            "page": listing["page"],
+            "pages": listing["pages"],
+            "shown_from": listing["shown_from"],
+            "shown_to": listing["shown_to"],
             "q": q,
             "status": status,
+            "letter": listing["letter"],
+            "sort": listing["sort"],
+            "letter_counts": listing["letter_counts"],
+            "letters": listing["letters"],
             "status_labels": STATUS_LABELS,
+            "sort_labels": SORT_LABELS,
             "batches": list_batches(cur),
             "job": active_job(cur),
             "error": error,

@@ -9,7 +9,7 @@ from services.recipes.matching import rebuild_candidates_for_farba
 from services.recipes.links import approve_link, unlink
 from services.recipes.matching import artwork_signals, classify, name_signals, rebuild_candidates
 from services.recipes.parse import parse_file, parse_upload_set
-from services.recipes.queries import registry_counts
+from services.recipes.queries import list_recipes, registry_counts
 from services.recipes.schema import ensure_recipe_tables
 from services.recipes.similarity import complete_linkage_groups, tv_similarity
 from services.recipes.trace import farba_trace
@@ -249,6 +249,32 @@ def test_enqueue_commit_marks_batch_as_committing():
     assert cur.fetchone()["status"] == "committing"
     stored = get_job(cur, job["id"])
     assert stored["batch_id"] == preview["batch_id"]
+
+
+def test_register_catalog_pages_and_sorts_by_name():
+    conn = _db()
+    cur = conn.cursor()
+    preview = create_preview(cur, _files(), created_by="admin")
+    commit_batch(cur, preview["batch_id"], actor="admin")
+    for index in range(70):
+        cur.execute(
+            "INSERT INTO recipes (source_name, description, completeness) VALUES (?, ?, 'complete')",
+            (f"YELLOW {index:03d}", "catalog"),
+        )
+    listing = list_recipes(cur, page=1, page_size=60)
+    assert listing["total"] >= 73
+    assert listing["matched"] == listing["total"]
+    assert len(listing["items"]) == 60
+    assert listing["pages"] >= 2
+    names = [item["source_name"] for item in listing["items"]]
+    assert names == sorted(names, key=lambda name: (name.lstrip(), name))
+    yellow = list_recipes(cur, letter="Y", page=1, page_size=60)
+    assert yellow["matched"] == 70
+    assert all(item["source_name"].lstrip().upper().startswith("Y") for item in yellow["items"])
+    newest = list_recipes(cur, sort="newest", page=1, page_size=5)
+    assert newest["items"][0]["source_name"] == "YELLOW 069"
+    page2 = list_recipes(cur, letter="Y", page=2, page_size=60)
+    assert len(page2["items"]) == 10
 
 
 def test_tv_similarity_missing_component_and_complete_linkage():
