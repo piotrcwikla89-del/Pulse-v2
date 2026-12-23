@@ -5,33 +5,46 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Receptura {{ recipe.source_name }}</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
-    <link rel="stylesheet" href="/static/app-modern.css">
+    <link rel="stylesheet" href="/static/app-modern.css?v=20261223-panels4">
 </head>
 <body class="bg-light">
 <div class="container mt-4 mb-5">
-    <a href="/admin/receptury" class="btn btn-secondary btn-sm mb-3">Wróć</a>
-    <h1><code>{{ recipe.source_name }}</code></h1>
-    <p class="text-muted">{{ recipe.description or 'Brak opisu' }} · {{ recipe.status_label }} · {{ recipe.status }}</p>
-    <p>Artwork z nazwy/opisu:
-        {% for ident in recipe.identifiers if ident.kind == 'artwork_token' %}
-            <span class="badge bg-light text-dark border">{{ ident.value }}</span>
-        {% else %}—{% endfor %}
-        <span class="small text-muted">(kandydat, niepotwierdzony)</span>
-    </p>
+    <a href="/admin/receptury" class="btn btn-secondary btn-sm mb-3">Wróć do kartoteki</a>
+    <div class="recipe-hero">
+        <div>
+            <div class="stock-trace-kicker">Kartoteka receptury</div>
+            <h1 class="stock-trace-title mb-1"><code>{{ recipe.source_name }}</code></h1>
+            <p class="text-muted mb-2">{{ recipe.description or 'Brak opisu' }} · {{ recipe.status_label }}</p>
+            <div class="stock-trace-meta">
+                {% for ident in recipe.identifiers if ident.kind == 'artwork_token' %}
+                    <span class="stock-trace-chip">artwork {{ ident.value }}</span>
+                {% else %}
+                    <span class="stock-trace-chip">brak tokenu artwork</span>
+                {% endfor %}
+                <span class="stock-trace-chip">historia {{ recipe.history_count or 0 }}</span>
+            </div>
+        </div>
+        <span class="stock-trace-status {% if recipe.status_key in ['manual', 'approved_suggestion'] %}is-linked{% elif recipe.status_key == 'needs_reverification' %}is-warn{% else %}is-open{% endif %}">{{ recipe.status_label }}</span>
+    </div>
 
-    <div class="card mb-3">
-        <div class="card-header">Aktualny skład</div>
-        <div class="card-body p-0">
+    <div class="recipe-panel">
+        <div class="recipe-panel-h">Aktualny skład</div>
+        <div class="recipe-panel-b p-0">
             {% if recipe.current_version %}
-            <table class="table table-sm mb-0">
-                <thead><tr><th>#</th><th>Kod</th><th>Opis</th><th>Udział %</th></tr></thead>
+            <table class="comp-table">
+                <thead><tr><th>#</th><th>Kod</th><th>Składnik</th><th>Udział %</th></tr></thead>
                 <tbody>
                 {% for c in recipe.current_version.components %}
                     <tr>
                         <td>{{ c.seq }}</td>
                         <td><code>{{ c.ingredient_code }}</code></td>
                         <td>{{ c.ingredient_description }}</td>
-                        <td>{{ c.percent }}</td>
+                        <td style="min-width:8rem">
+                            <strong>{{ c.percent }}</strong>
+                            {% set pct = c.percent|float(0) %}
+                            {% if pct < 0 %}{% set pct = 0 %}{% elif pct > 100 %}{% set pct = 100 %}{% endif %}
+                            <div class="comp-bar"><span style="width:{{ pct }}%"></span></div>
+                        </td>
                     </tr>
                 {% endfor %}
                 </tbody>
@@ -43,43 +56,57 @@
         </div>
     </div>
 
-    <div class="card mb-3">
-        <div class="card-header">Wersje i modyfikacje</div>
-        <ul class="list-group list-group-flush">
+    <div class="recipe-panel">
+        <div class="recipe-panel-h">Wersje i modyfikacje ({{ recipe.versions|length }})</div>
+        <div class="recipe-panel-b">
+            <div class="trace-timeline">
             {% for v in recipe.versions %}
-            <li class="list-group-item small">v{{ v.version_no }} · {{ v.source_kind }} · {{ v.source_file }} · import {{ v.source_batch_id }} · {{ v.component_count }} składników</li>
+                <div class="trace-event">
+                    <div class="trace-event-time">v{{ v.version_no }}<div>{{ v.created_at or '' }}</div></div>
+                    <div class="trace-event-body">{{ v.source_kind }} · {{ v.source_file or '—' }}
+                        <div class="small text-muted">import {{ v.source_batch_id }} · {{ v.component_count }} składników · suma {{ v.percent_sum }} · {{ v.completeness }}</div>
+                    </div>
+                </div>
             {% else %}
-            <li class="list-group-item text-muted">Brak wersji składu.</li>
+                <p class="stock-trace-empty">Brak wersji składu.</p>
             {% endfor %}
-        </ul>
+            </div>
+        </div>
     </div>
 
-    <div class="card mb-3">
-        <div class="card-header">Historia dozowania</div>
-        <div class="card-body">
+    <div class="recipe-panel">
+        <div class="recipe-panel-h">Historia dozowania ({{ recipe.history|length }})</div>
+        <div class="recipe-panel-b">
             {% for b in recipe.history %}
-            <div class="border rounded p-2 mb-2">
+            <div class="candidate-card">
                 <strong>Partia {{ b.source_batch_id }}</strong>
                 {% if b.is_correction %}<span class="badge bg-warning text-dark">korekta {{ b.parent_source_batch_id }}</span>{% endif %}
-                <div class="small text-muted">{{ b.started_at }} → {{ b.ended_at }} · {{ b.operator }}</div>
-                <ul class="small mb-0">
+                <div class="small text-muted">{{ b.started_at }} → {{ b.ended_at }} · {{ b.operator or '—' }}</div>
+                <ul class="small mb-0 mt-1">
                     {% for line in b.lines %}
                     <li><code>{{ line.ingredient_code }}</code> partia {{ line.ingredient_lot or '—' }} · cel {{ line.qty_target }} · rzecz. {{ line.qty_actual }}</li>
                     {% endfor %}
                 </ul>
+                {% if b.mix_events %}
+                <div class="small text-muted mt-1">Mieszanie:
+                    {% for ev in b.mix_events %}
+                    {{ ev.occurred_at or '—' }} · {{ ev.container or '—' }} · {{ ev.status_code or '—' }}{% if not loop.last %}; {% endif %}
+                    {% endfor %}
+                </div>
+                {% endif %}
             </div>
             {% else %}
-            <p class="text-muted mb-0">Brak historii dozowania.</p>
+            <p class="stock-trace-empty">Brak historii dozowania.</p>
             {% endfor %}
         </div>
     </div>
 
-    <div class="card mb-3">
-        <div class="card-header">Kandydaci magazynu</div>
-        <div class="card-body">
+    <div class="recipe-panel">
+        <div class="recipe-panel-h">Kandydaci magazynu ({{ recipe.candidates|length }})</div>
+        <div class="recipe-panel-b">
             {% for c in recipe.candidates %}
-            <div class="border rounded p-2 mb-2">
-                <div><strong>{{ c.warehouse_name }}</strong> · farba #{{ c.farba_id }} · {{ c.match_class }}</div>
+            <div class="candidate-card">
+                <div><strong>{{ c.warehouse_name }}</strong> · farba #{{ c.farba_id }} · {% if c.match_class == 'exact' %}dokładne{% elif c.match_class == 'probable' %}prawdopodobne{% elif c.match_class == 'ambiguous' %}niejednoznaczne{% elif c.match_class == 'conflict' %}konflikt{% else %}{{ c.match_class }}{% endif %}</div>
                 <div class="small">Artwork magazynu: {{ c.warehouse_artwork or '—' }} · tokeny receptury: {{ c.recipe_artwork or '—' }}</div>
                 <ul class="small">{% for reason in c.reasons %}<li>{{ reason }}</li>{% endfor %}</ul>
                 <form method="post" action="/admin/receptury/link" class="row g-2">
@@ -92,14 +119,14 @@
                 </form>
             </div>
             {% else %}
-            <p class="text-muted mb-0">Brak kandydatów. Przelicz ich po imporcie receptur i przy aktualnym magazynie.</p>
+            <p class="stock-trace-empty">Brak kandydatów. Przelicz ich po imporcie receptur i przy aktualnym magazynie.</p>
             {% endfor %}
         </div>
     </div>
 
-    <div class="card mb-3">
-        <div class="card-header">Ręczne powiązanie</div>
-        <div class="card-body">
+    <div class="recipe-panel">
+        <div class="recipe-panel-h">Ręczne powiązanie</div>
+        <div class="recipe-panel-b">
             <form method="post" action="/admin/receptury/link" class="row g-2">
                 <input type="hidden" name="recipe_id" value="{{ recipe.id }}">
                 <input type="hidden" name="origin" value="manual">
@@ -111,15 +138,22 @@
         </div>
     </div>
 
-    <div class="card">
-        <div class="card-header">Historia powiązań</div>
-        <ul class="list-group list-group-flush">
+    <div class="recipe-panel">
+        <div class="recipe-panel-h">Historia powiązań</div>
+        <div class="recipe-panel-b">
+            <div class="trace-timeline">
             {% for ev in link_history %}
-            <li class="list-group-item small">{{ ev.created_at }} · {{ ev.actor }} · {{ ev.operation }} · farba {{ ev.farba_id }} · {{ ev.reason or '' }}</li>
+                <div class="trace-event">
+                    <div class="trace-event-time">{{ ev.created_at }}</div>
+                    <div class="trace-event-body">{{ ev.actor }} · {{ ev.operation }} · farba {{ ev.farba_id }}
+                        <div class="small text-muted">{{ ev.reason or 'bez uzasadnienia' }}</div>
+                    </div>
+                </div>
             {% else %}
-            <li class="list-group-item text-muted">Brak zdarzeń powiązań.</li>
+                <p class="stock-trace-empty">Brak zdarzeń powiązań.</p>
             {% endfor %}
-        </ul>
+            </div>
+        </div>
     </div>
 </div>
 </body>

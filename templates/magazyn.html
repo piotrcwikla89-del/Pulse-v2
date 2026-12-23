@@ -6,7 +6,7 @@
     <title>Magazyn farb</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
-    <link rel="stylesheet" href="/static/app-modern.css">
+    <link rel="stylesheet" href="/static/app-modern.css?v=20261223-panels4">
     <style>
         .utylizowana-row {
             opacity: 0.65;
@@ -378,70 +378,142 @@
         }[ch]));
     }
 
+    function statusMeta(status) {
+        if (status === 'active') return {cls: 'is-linked', label: 'Powiązana'};
+        if (status === 'needs_reverification') return {cls: 'is-warn', label: 'Wymaga weryfikacji'};
+        return {cls: 'is-open', label: 'Niepowiązana'};
+    }
+
+    function matchLabel(value) {
+        return ({
+            exact: 'dokładne',
+            probable: 'prawdopodobne',
+            ambiguous: 'niejednoznaczne',
+            conflict: 'konflikt',
+            none: 'słabe'
+        })[value] || value || '—';
+    }
+
+    function percentWidth(value) {
+        const num = Number(String(value ?? '0').replace(',', '.'));
+        if (!Number.isFinite(num) || num < 0) return 0;
+        return Math.max(0, Math.min(num, 100));
+    }
+
+    function renderComposition(recipe) {
+        const ver = (recipe && recipe.current_version) || {};
+        const rows = (ver.components || []).map(c => {
+            const pct = percentWidth(c.percent);
+            return `<tr>
+                <td><code>${escapeHtml(c.ingredient_code)}</code></td>
+                <td>${escapeHtml(c.ingredient_description || '—')}</td>
+                <td style="min-width:7.5rem">
+                    <strong>${escapeHtml(c.percent)}</strong>
+                    <div class="comp-bar"><span style="width:${pct}%"></span></div>
+                </td>
+            </tr>`;
+        }).join('');
+        return `<table class="comp-table">
+            <thead><tr><th>Kod</th><th>Składnik</th><th>Udział %</th></tr></thead>
+            <tbody>${rows || '<tr><td colspan="3">Brak składników.</td></tr>'}</tbody>
+        </table>
+        <div class="small text-muted mt-2">Wersja ${escapeHtml(ver.version_no || '—')} · ${escapeHtml(ver.source_kind || '')} · suma ${escapeHtml(ver.percent_sum || '—')}</div>`;
+    }
+
     function renderTracePanel(data) {
         const farba = data.farba || {};
         const recipe = data.recipe;
         const link = data.link;
+        const status = statusMeta(data.link_status || (link && link.status) || 'unlinked');
         let html = `<div class="stock-trace-panel">`;
-        html += `<div class="d-flex justify-content-between align-items-start mb-2">
+        html += `<div class="stock-trace-head">
             <div>
-                <strong>${escapeHtml(farba.pantone)}</strong>
-                <div class="small text-muted">Półka ${escapeHtml(farba.polka || '—')} · Artwork magazynu: <code>${escapeHtml(farba.artwork || '—')}</code> · LUB ${escapeHtml(farba.lub || '—')}</div>
+                <div class="stock-trace-kicker">Kartoteka pozycji magazynowej</div>
+                <div class="stock-trace-title">${escapeHtml(farba.pantone)}</div>
+                <div class="stock-trace-meta">
+                    <span class="stock-trace-chip">Półka ${escapeHtml(farba.polka || '—')}</span>
+                    <span class="stock-trace-chip">Artwork ${escapeHtml(farba.artwork || '—')}</span>
+                    <span class="stock-trace-chip">LUB ${escapeHtml(farba.lub || '—')}</span>
+                    <span class="stock-trace-chip">${escapeHtml(farba.waga ?? '—')} kg</span>
+                </div>
             </div>
-            <span class="badge bg-secondary">${escapeHtml(data.link_status || 'unlinked')}</span>
+            <span class="stock-trace-status ${status.cls}">${status.label}</span>
         </div>`;
 
+        html += `<div class="stock-trace-grid">`;
+        html += `<section class="stock-trace-card"><h6>Skład receptury</h6>`;
         if (recipe && data.composition_available) {
-            const ver = recipe.current_version || {};
-            html += `<h6 class="mt-2">Receptura źródłowa</h6>
-                <div>Nazwa: <code>${escapeHtml(recipe.source_name)}</code></div>
-                <div class="small">Opis: ${escapeHtml(recipe.description || '—')} · wersja ${escapeHtml(ver.version_no || '—')} · ${escapeHtml(ver.source_kind || '')} · aktualizacja ${escapeHtml(recipe.last_updated_at || '')}</div>
-                <div class="small mb-2">Artwork w recepturze jest częścią nazwy/opisu:
-                    ${(recipe.identifiers || []).filter(i => i.kind === 'artwork_token').map(i => `<span class="badge bg-light text-dark border">${escapeHtml(i.value)}</span>`).join(' ') || '—'}
-                </div>
-                <table class="table table-sm"><thead><tr><th>Kod</th><th>Opis</th><th>Udział %</th></tr></thead><tbody>
-                ${(ver.components || []).map(c => `<tr><td><code>${escapeHtml(c.ingredient_code)}</code></td><td>${escapeHtml(c.ingredient_description || '')}</td><td>${escapeHtml(c.percent)}</td></tr>`).join('')}
-                </tbody></table>`;
+            html += `<div class="mb-2"><strong>${escapeHtml(recipe.source_name)}</strong>
+                <div class="small text-muted">${escapeHtml(recipe.description || 'Brak opisu')} · aktualizacja ${escapeHtml(recipe.last_updated_at || '—')}</div></div>`;
+            html += `<div class="stock-trace-meta mb-2">${(recipe.identifiers || []).filter(i => i.kind === 'artwork_token').map(i => `<span class="stock-trace-chip">${escapeHtml(i.value)}</span>`).join('') || '<span class="small text-muted">Brak tokenu artwork w nazwie</span>'}</div>`;
+            if (link) {
+                html += `<div class="small text-muted mb-2">Snapshot powiązania: ${escapeHtml(link.warehouse_name || farba.pantone)} · artwork ${escapeHtml(link.warehouse_artwork || '—')} · półka ${escapeHtml(link.warehouse_polka || '—')} · LUB ${escapeHtml(link.warehouse_lub || '—')} · ${escapeHtml(link.approved_by || '—')} · ${escapeHtml(link.approved_at || '')}</div>`;
+            }
+            html += renderComposition(recipe);
         } else if (link && link.status === 'needs_reverification') {
-            html += `<div class="alert alert-warning py-2">Powiązanie wymaga ponownej weryfikacji po zmianie składu albo magazynu. Skład pozostaje w historii powiązania.</div>`;
+            html += `<p class="stock-trace-empty">Powiązanie wymaga ponownej akceptacji. Skład zostaje w historii powiązania.</p>`;
+            if (recipe && recipe.current_version) html += renderComposition(recipe);
         } else {
-            html += `<div class="alert alert-light border py-2">Brak zatwierdzonego powiązania z recepturą. Skład pojawi się po akceptacji administratora.</div>`;
+            html += `<p class="stock-trace-empty">Brak zatwierdzonego powiązania. Skład pojawi się po akceptacji kandydata.</p>`;
         }
+        html += `</section>`;
 
-        html += `<h6>Ostatnie użycia / dozowanie</h6>`;
-        if ((data.recent_uses || []).length) {
-            html += data.recent_uses.map(u => `<div class="small border-bottom py-1">
-                <strong>${escapeHtml(u.started_at || '')}</strong> · partia ${escapeHtml(u.source_batch_id || '')}
-                ${u.correction ? ' · korekta' : ''} · ${escapeHtml(u.operator || '')}
-                <div>${(u.components || []).map(c => `${escapeHtml(c.code)} (${escapeHtml(c.qty_actual)} / ${escapeHtml(c.qty_target)})`).join(', ')}</div>
-            </div>`).join('');
-        } else {
-            html += `<p class="small text-muted">Brak historii dozowania dla powiązanej receptury.</p>`;
-        }
-
-        html += `<h6 class="mt-3">Modyfikacje składu</h6>`;
-        if ((data.modifications || []).length) {
-            html += `<ul class="small">${data.modifications.map(m => `<li>v${escapeHtml(m.version_no)} · ${escapeHtml(m.source_kind)} · ${escapeHtml(m.source_file || '')} · import ${escapeHtml(m.batch_id || '')}</li>`).join('')}</ul>`;
-        } else {
-            html += `<p class="small text-muted">Brak zapisanych wersji składu.</p>`;
-        }
-
-        html += `<h6>Powiązane plany produkcyjne</h6>`;
-        if ((data.plans || []).length) {
-            html += `<ul class="small">${data.plans.map(p => `<li>${escapeHtml(p.machine || '')} · ${escapeHtml(p.order_number || '')} · artwork planu ${escapeHtml(p.artwork_number || '—')} · LUB ${escapeHtml(p.lub_number || '—')} · ${escapeHtml(p.status || '')}<br><span class="text-muted">${escapeHtml((p.reasons || []).join('; '))}</span></li>`).join('')}</ul>`;
-        } else {
-            html += `<p class="small text-muted">Brak planów dopasowanych po artworku magazynu, LUB albo przypisaniu.</p>`;
-        }
-
-        html += `<h6>Ruchy magazynowe</h6>`;
+        html += `<section class="stock-trace-card"><h6>Ruchy magazynowe (${(data.operations || []).length})</h6>`;
         if ((data.operations || []).length) {
-            html += `<ul class="small">${data.operations.map(op => `<li>${escapeHtml(op.data || '')} · ${escapeHtml(op.typ || '')} · ${escapeHtml(op.ilosc || '')} · ${escapeHtml(op.uwagi || '')}</li>`).join('')}</ul>`;
+            html += `<div class="trace-timeline">${data.operations.map(op => `<div class="trace-event">
+                <div class="trace-event-time">${escapeHtml(op.data || '')}</div>
+                <div class="trace-event-body"><strong>${escapeHtml(op.typ || '')}</strong> · ${escapeHtml(op.ilosc || '')} kg
+                    <div class="small text-muted">Półka ${escapeHtml(op.polka || '—')} · ${escapeHtml(op.uwagi || 'bez uwag')}</div>
+                </div>
+            </div>`).join('')}</div>`;
         } else {
-            html += `<p class="small text-muted">Brak operacji magazynowych dla tej pozycji.</p>`;
+            html += `<p class="stock-trace-empty">Brak operacji magazynowych dla tej pozycji.</p>`;
         }
+        html += `</section></div>`;
+
+        html += `<div class="stock-trace-grid mt-3">`;
+        html += `<section class="stock-trace-card"><h6>Dozowanie i użycia (${(data.recent_uses || []).length})</h6>`;
+        if ((data.recent_uses || []).length) {
+            html += `<div class="trace-timeline">${data.recent_uses.map(u => `<div class="trace-event">
+                <div class="trace-event-time">${escapeHtml(u.started_at || '')}${u.ended_at ? `<div>do ${escapeHtml(u.ended_at)}</div>` : ''}</div>
+                <div class="trace-event-body"><strong>Partia ${escapeHtml(u.source_batch_id || '')}</strong>${u.correction ? ` · korekta ${escapeHtml(u.parent_source_batch_id || '')}` : ''}
+                    <div class="small text-muted">${escapeHtml(u.operator || '—')}</div>
+                    <div class="small">${(u.components || []).map(c => `${escapeHtml(c.code)} lot ${escapeHtml(c.lot || '—')} (${escapeHtml(c.qty_actual)} / ${escapeHtml(c.qty_target)})`).join(', ') || 'brak linii składników'}</div>
+                    ${(u.mix_events || []).length ? `<div class="small text-muted mt-1">Mieszanie: ${(u.mix_events || []).map(ev => `${escapeHtml(ev.occurred_at || '—')} · ${escapeHtml(ev.container || '—')} · ${escapeHtml(ev.status_code || '—')}`).join('; ')}</div>` : ''}
+                </div>
+            </div>`).join('')}</div>`;
+        } else {
+            html += `<p class="stock-trace-empty">Brak historii dozowania dla powiązanej receptury.</p>`;
+        }
+        html += `</section>`;
+
+        html += `<section class="stock-trace-card"><h6>Modyfikacje (${(data.modifications || []).length}) i plany (${(data.plans || []).length})</h6>`;
+        if ((data.modifications || []).length) {
+            html += `<div class="trace-timeline mb-2">${data.modifications.map(m => `<div class="trace-event">
+                <div class="trace-event-time">v${escapeHtml(m.version_no)}<div>${escapeHtml(m.created_at || '')}</div></div>
+                <div class="trace-event-body">${escapeHtml(m.source_kind || '')} · ${escapeHtml(m.source_file || '—')}
+                    <div class="small text-muted">import ${escapeHtml(m.batch_id || '—')} · ${escapeHtml(m.component_count || 0)} składników · suma ${escapeHtml(m.percent_sum || '—')} · ${escapeHtml(m.completeness || '')}</div>
+                </div>
+            </div>`).join('')}</div>`;
+        } else {
+            html += `<p class="stock-trace-empty">Brak zapisanych wersji składu.</p>`;
+        }
+        if ((data.plans || []).length) {
+            html += `<div class="trace-timeline">${data.plans.map(p => `<div class="trace-event">
+                <div class="trace-event-time">${escapeHtml(p.planned_date || p.machine || '')}<div>${escapeHtml(p.machine || '')}</div></div>
+                <div class="trace-event-body"><strong>${escapeHtml(p.order_number || '')}</strong> · ${escapeHtml(p.status || '')}
+                    <div class="small">${escapeHtml(p.order_name || '')}</div>
+                    <div class="small text-muted">artwork ${escapeHtml(p.artwork_number || '—')} · LUB ${escapeHtml(p.lub_number || '—')}</div>
+                    <div class="small">${escapeHtml((p.reasons || []).join('; '))}</div>
+                </div>
+            </div>`).join('')}</div>`;
+        } else {
+            html += `<p class="stock-trace-empty">Brak planów dopasowanych po artworku, LUB albo przypisaniu.</p>`;
+        }
+        html += `</section></div>`;
 
         if (data.can_link) {
-            html += `<h6>Kandydaci i powiązanie</h6>`;
+            html += `<section class="stock-trace-card mt-3"><h6>Kandydaci i powiązanie</h6>`;
             if (link) {
                 html += `<form method="post" action="/admin/receptury/unlink" class="mb-2" onsubmit="return confirm('Rozpiąć powiązanie? Pozycja magazynowa straci dostęp do składu receptury.');">
                     <input type="hidden" name="farba_id" value="${escapeHtml(farba.id)}">
@@ -450,28 +522,47 @@
                     <button class="btn btn-sm btn-outline-danger">Rozepnij powiązanie</button>
                 </form>`;
             }
-            (data.candidates || []).forEach(c => {
-                html += `<div class="border rounded p-2 mb-2 small">
-                    <div><code>${escapeHtml(c.recipe_name)}</code> · ${escapeHtml(c.match_class)}</div>
-                    <div>Artwork magazynu: ${escapeHtml(c.warehouse_artwork || '—')} · tokeny z nazwy receptury: ${escapeHtml(c.recipe_artwork || '—')}</div>
-                    <ul>${(c.reasons || []).map(r => `<li>${escapeHtml(r)}</li>`).join('')}</ul>
-                    <form method="post" action="/admin/receptury/link">
-                        <input type="hidden" name="recipe_id" value="${escapeHtml(c.recipe_id)}">
-                        <input type="hidden" name="farba_id" value="${escapeHtml(farba.id)}">
-                        <input type="hidden" name="origin" value="suggestion">
-                        <input type="hidden" name="return_to" value="/magazyn">
-                        <button class="btn btn-sm btn-success">Zatwierdź tę recepturę</button>
-                    </form>
-                </div>`;
-            });
+            if ((data.candidates || []).length) {
+                (data.candidates || []).forEach(c => {
+                    html += `<div class="candidate-card">
+                        <div class="d-flex justify-content-between gap-2">
+                            <div><code>${escapeHtml(c.recipe_name)}</code><div class="small text-muted">${escapeHtml(matchLabel(c.match_class))}</div></div>
+                            <form method="post" action="/admin/receptury/link">
+                                <input type="hidden" name="recipe_id" value="${escapeHtml(c.recipe_id)}">
+                                <input type="hidden" name="farba_id" value="${escapeHtml(farba.id)}">
+                                <input type="hidden" name="origin" value="suggestion">
+                                <input type="hidden" name="return_to" value="/magazyn">
+                                <button class="btn btn-sm btn-success">Zatwierdź</button>
+                            </form>
+                        </div>
+                        <div class="small mt-1">Artwork magazynu: ${escapeHtml(c.warehouse_artwork || '—')} · tokeny receptury: ${escapeHtml(c.recipe_artwork || '—')}</div>
+                        <ul class="small mb-0 mt-1">${(c.reasons || []).map(r => `<li>${escapeHtml(r)}</li>`).join('')}</ul>
+                    </div>`;
+                });
+            } else if (!link) {
+                html += `<p class="stock-trace-empty">Brak kandydatów receptur dla tej pozycji.</p>`;
+            }
+            html += `</section>`;
         }
         html += `</div>`;
         return html;
     }
 
+    function fitTracePanel() {
+        const wrap = document.querySelector('.stock-sheet-wrap');
+        const panel = document.querySelector('.stock-trace-panel');
+        if (!wrap || !panel) return;
+        const width = Math.max(260, wrap.clientWidth - 28);
+        panel.style.width = width + 'px';
+        panel.style.maxWidth = width + 'px';
+        panel.style.position = 'sticky';
+        panel.style.left = '0.7rem';
+    }
+
     function closeTraceRows() {
         document.querySelectorAll('tr.stock-trace-row').forEach(row => row.remove());
         document.querySelectorAll('tr.stock-main-row.table-active').forEach(row => row.classList.remove('table-active'));
+        document.querySelector('.stock-sheet-wrap')?.classList.remove('is-trace-open');
     }
 
     document.getElementById('tableBody')?.addEventListener('click', function(event) {
@@ -483,27 +574,34 @@
         if (existing && existing.classList.contains('stock-trace-row')) {
             existing.remove();
             mainRow.classList.remove('table-active');
+            document.querySelector('.stock-sheet-wrap')?.classList.remove('is-trace-open');
             return;
         }
         closeTraceRows();
         mainRow.classList.add('table-active');
+        document.querySelector('.stock-sheet-wrap')?.classList.add('is-trace-open');
         const detail = document.createElement('tr');
         detail.className = 'stock-trace-row';
-        detail.innerHTML = `<td colspan="8"><div class="text-muted small p-2">Ładowanie historii i powiązań…</div></td>`;
+        detail.innerHTML = `<td colspan="8"><div class="stock-trace-panel"><div class="stock-trace-empty">Ładowanie składu, historii i powiązań…</div></div></td>`;
         mainRow.parentNode.insertBefore(detail, mainRow.nextSibling);
         fetch(`/api/farba/${id}/trace`)
-            .then(r => r.json())
-            .then(data => {
-                if (!data.ok) {
-                    detail.innerHTML = `<td colspan="8" class="text-danger">Nie udało się wczytać panelu.</td>`;
+            .then(async r => {
+                const text = await r.text();
+                let data = null;
+                try { data = JSON.parse(text); } catch (err) { data = null; }
+                if (!r.ok || !data || !data.ok) {
+                    detail.innerHTML = `<td colspan="8" class="text-danger">Nie udało się wczytać panelu historii.</td>`;
                     return;
                 }
                 detail.innerHTML = `<td colspan="8">${renderTracePanel(data)}</td>`;
+                fitTracePanel();
             })
             .catch(() => {
                 detail.innerHTML = `<td colspan="8" class="text-danger">Błąd połączenia przy wczytywaniu panelu.</td>`;
             });
     });
+
+    window.addEventListener('resize', fitTracePanel);
 
     const urlParams = new URLSearchParams(window.location.search);
     const successParam = urlParams.get('success');

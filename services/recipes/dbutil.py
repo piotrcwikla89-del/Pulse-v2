@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import date, datetime
+from decimal import Decimal
 from typing import Any
 
 
@@ -32,6 +34,26 @@ def row_dict(row: Any) -> dict[str, Any]:
 
 def rows_dict(rows: Any) -> list[dict[str, Any]]:
     return [row_dict(r) for r in rows]
+
+
+def json_safe(value: Any) -> Any:
+    """Przygotowuje wartości Postgres/SQLite do JSONResponse."""
+
+    if isinstance(value, dict):
+        return {str(key): json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [json_safe(item) for item in value]
+    if isinstance(value, datetime):
+        return value.isoformat(sep=" ", timespec="seconds")
+    if isinstance(value, date):
+        return value.isoformat()
+    if isinstance(value, Decimal):
+        return float(value)
+    if isinstance(value, memoryview):
+        return bytes(value).decode("utf-8", "replace")
+    if isinstance(value, bytes):
+        return value.decode("utf-8", "replace")
+    return value
 
 
 def as_bytes(value: Any) -> bytes | None:

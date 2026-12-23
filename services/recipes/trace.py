@@ -77,8 +77,6 @@ def related_plans(cur, farba: dict[str, Any], recipe: dict[str, Any] | None) -> 
         item = dict(plan)
         item["reasons"] = reasons
         matched.append(item)
-        if len(matched) >= 40:
-            break
     return matched
 
 
@@ -88,7 +86,7 @@ def warehouse_operations(cur, farba: dict[str, Any]) -> list[dict[str, Any]]:
             """
             SELECT * FROM operacje
             WHERE farba_id=? OR farba=?
-            ORDER BY id DESC LIMIT 40
+            ORDER BY id DESC
             """,
             (farba["id"], farba.get("pantone")),
         )
@@ -120,14 +118,16 @@ def farba_trace(cur, farba_id: int, *, refresh_candidates: bool = False) -> dict
     history = (recipe or {}).get("history") or []
     versions = (recipe or {}).get("versions") or []
     recent_uses = []
-    for batch in history[:12]:
+    for batch in history:
         recent_uses.append(
             {
                 "started_at": batch.get("started_at"),
                 "ended_at": batch.get("ended_at"),
                 "source_batch_id": batch.get("source_batch_id"),
                 "correction": bool(batch.get("is_correction")),
+                "parent_source_batch_id": batch.get("parent_source_batch_id"),
                 "operator": batch.get("operator"),
+                "mix_events": batch.get("mix_events") or [],
                 "components": [
                     {
                         "code": line.get("ingredient_code"),

@@ -9,6 +9,7 @@ from services.recipes.matching import rebuild_candidates_for_farba
 from services.recipes.links import approve_link, unlink
 from services.recipes.matching import artwork_signals, classify, name_signals, rebuild_candidates
 from services.recipes.parse import parse_file, parse_upload_set
+from services.recipes.dbutil import json_safe
 from services.recipes.queries import list_recipes, registry_counts
 from services.recipes.schema import ensure_recipe_tables
 from services.recipes.similarity import complete_linkage_groups, tv_similarity
@@ -221,6 +222,9 @@ def test_manual_link_unlink_keeps_audit_and_trace_shows_plans():
     assert trace["recipe"]["source_name"] == "ALPHA 1111111"
     assert trace["recent_uses"]
     assert any(p["order_number"] == "Z1" for p in trace["plans"])
+    from datetime import datetime
+    import json
+    json.dumps(json_safe({**trace, "link": {**(trace["link"] or {}), "approved_at": datetime(2026, 12, 23, 11, 40, 1)}}))
     unlink(cur, farba_id=farba_id, actor="admin", reason="koniec")
     cur.execute("SELECT COUNT(*) FROM recipe_warehouse_link_events")
     assert cur.fetchone()[0] == 2
@@ -275,6 +279,25 @@ def test_register_catalog_pages_and_sorts_by_name():
     assert newest["items"][0]["source_name"] == "YELLOW 069"
     page2 = list_recipes(cur, letter="Y", page=2, page_size=60)
     assert len(page2["items"]) == 10
+
+
+def test_json_safe_converts_postgres_dates_and_decimals():
+    from datetime import date, datetime
+    from decimal import Decimal
+    import json
+
+    payload = json_safe(
+        {
+            "created_at": datetime(2026, 12, 23, 11, 40, 1),
+            "planned_date": date(2026, 5, 14),
+            "percent": Decimal("12.5"),
+            "candidates": [{"created_at": datetime(2026, 12, 23, 11, 41, 0)}],
+        }
+    )
+    encoded = json.dumps(payload)
+    assert "2026-12-23 11:40:01" in encoded
+    assert payload["planned_date"] == "2026-05-14"
+    assert payload["percent"] == 12.5
 
 
 def test_tv_similarity_missing_component_and_complete_linkage():

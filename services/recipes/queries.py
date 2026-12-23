@@ -338,7 +338,6 @@ def recipe_detail(cur, recipe_id: int) -> dict[str, Any] | None:
         SELECT * FROM dispense_batches
         WHERE recipe_id=?
         ORDER BY started_at DESC, id DESC
-        LIMIT 100
         """,
         (recipe_id,),
     )

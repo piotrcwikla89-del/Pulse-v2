@@ -8,6 +8,7 @@ from starlette.requests import Request
 
 from dependencies import get_db, require_admin, require_auth
 from helpers import render_template
+from services.recipes.dbutil import json_safe
 from services.recipes.importer import create_preview, get_batch, list_batches
 from services.recipes.jobs import (
     active_job,
@@ -275,7 +276,7 @@ def api_recipe_job(
     if not job:
         return JSONResponse({"ok": False, "error": "not_found"}, status_code=404)
     job["ok"] = True
-    return JSONResponse(job)
+    return JSONResponse(json_safe(job))
 
 
 @router.get("/api/receptury/active-job")
@@ -289,7 +290,7 @@ def api_recipe_active_job(
     job = active_job(cur)
     if not job:
         return JSONResponse({"ok": True, "job": None})
-    return JSONResponse({"ok": True, "job": job})
+    return JSONResponse(json_safe({"ok": True, "job": job}))
 
 
 @router.get("/api/farba/{farba_id}/trace")
@@ -305,4 +306,4 @@ def api_farba_trace(
         return JSONResponse({"ok": False, "error": "not_found"}, status_code=404)
     payload["ok"] = True
     payload["can_link"] = user.get("role") == "admin"
-    return JSONResponse(payload)
+    return JSONResponse(json_safe(payload))
