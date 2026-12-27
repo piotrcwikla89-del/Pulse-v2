@@ -137,3 +137,35 @@ def test_black_pixmap_rejected():
         samples = bytes([4, 4, 4] * (200 * 200))
 
     assert _pixmap_is_usable(_Pix(), min_color=8.0) is False
+
+
+def test_spec_sheet_crop_skips_varnish_plate_and_legend():
+    """Specyfikacja: artwork u góry, legenda na dole, lakier jako prostokąt."""
+    import fitz
+
+    with tempfile.TemporaryDirectory() as tmp:
+        pdf = Path(tmp) / "spec.pdf"
+        out = Path(tmp) / f"thumb_{THUMB_VERSION}.png"
+        doc = fitz.open()
+        page = doc.new_page(width=595, height=842)
+        # Artwork: kolorowe panele z ciemnym tekstem w górnej części.
+        page.draw_rect(fitz.Rect(150, 80, 320, 420), color=(0, 0.2, 0.6), fill=(0.1, 0.45, 0.85))
+        page.draw_rect(fitz.Rect(320, 80, 450, 420), color=(0.6, 0.1, 0.1), fill=(0.95, 0.75, 0.2))
+        page.insert_text((180, 200), "PRODUCT", fontsize=24, color=(0, 0, 0))
+        page.insert_text((180, 240), "front panel", fontsize=14, color=(0, 0, 0))
+        # Legenda/specyfikacja na dole.
+        page.insert_text((40, 650), "Product name: TEST  Plate code: 1234567", fontsize=12)
+        page.insert_text((40, 700), "winding: 1. Lubna Standard", fontsize=12, color=(1, 0, 0))
+        # Strona lakieru: jednolity różowy prostokąt.
+        varnish = doc.new_page(width=595, height=842)
+        varnish.draw_rect(fitz.Rect(120, 60, 480, 500), color=(1, 0.6, 0.8), fill=(1, 0.6, 0.8))
+        varnish.insert_text((40, 650), "Product name: TEST  winding:", fontsize=12)
+        doc.save(pdf)
+        doc.close()
+
+        url = render_artwork_thumbnail(pdf, out, force=True)
+        assert url is not None
+        pix = fitz.Pixmap(str(out))
+        # Crop artworku, nie cała strona A4 i nie różowy prostokąt.
+        assert pix.height < 900
+        assert pix.width >= 400

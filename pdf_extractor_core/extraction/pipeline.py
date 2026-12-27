@@ -1,4 +1,10 @@
-"""Odczyt strony z legendą farb. OCR startuje tylko gdy tekst nie jest SUCCESS."""
+"""Odczyt legendy farb + uzgodnienie z wnętrzem PDF (separacje malowane).
+
+OCR startuje tylko gdy tekst nie jest SUCCESS. Każdy wynik z separacjami
+jest porównywany z colorantami faktycznie malowanymi w pliku
+(internal_colors), a gdy legenda nie daje nic (krzywe), separacje są
+odczytywane wyłącznie z wnętrza PDF.
+"""
 
 from pathlib import Path
 
@@ -6,6 +12,10 @@ from pdf_extractor_core.extraction.document_source import (
     PdfOpenError,
     iter_legend_page_candidates,
     read_document,
+)
+from pdf_extractor_core.extraction.internal_colors import (
+    internal_only_result,
+    reconcile_result,
 )
 from pdf_extractor_core.extraction.profiles.flexo_spec import PROFILE_ID, parse_flexo_legend, text_is_thin
 from pdf_extractor_core.models.config import EngineConfig, ProcessOptions
@@ -86,7 +96,10 @@ def extract_document(
         )
 
     if text_result.status is ValidationStatus.SUCCESS or not options.ocr_enabled:
-        return text_result
+        return _reconcile_or_internal(
+            text_result, path, file_hash=file_hash, file_size=file_size,
+            page_count=page_count, hint=hint, revision=revision,
+        )
     if options.on_stage is not None:
         options.on_stage("OCR: start (skan)…")
 
@@ -118,7 +131,32 @@ def extract_document(
         else:
             last_ocr_fail = ocr_result
 
-    return _prefer_result(text_result, best_ocr or last_ocr_fail or text_result)
+    preferred = _prefer_result(text_result, best_ocr or last_ocr_fail or text_result)
+    return _reconcile_or_internal(
+        preferred, path, file_hash=file_hash, file_size=file_size,
+        page_count=page_count, hint=hint, revision=revision,
+    )
+
+
+def _reconcile_or_internal(result, path, *, file_hash, file_size, page_count, hint, revision):
+    """Uzgodnij legendę z wnętrzem PDF; bez separacji spróbuj samego wnętrza."""
+    if result.separations:
+        try:
+            return reconcile_result(result, path)
+        except Exception:  # noqa: BLE001 - wnętrze jest dodatkiem, nie blokadą
+            return result
+    try:
+        internal = internal_only_result(
+            path,
+            file_hash=file_hash,
+            file_size=file_size,
+            page_count=page_count or result.page_count,
+            filename_hint=hint,
+            revision=revision,
+        )
+    except Exception:  # noqa: BLE001
+        internal = None
+    return internal if internal is not None else result
 
 
 def _ocr_page_candidates(candidates: list[int], page_count: int) -> list[int]:

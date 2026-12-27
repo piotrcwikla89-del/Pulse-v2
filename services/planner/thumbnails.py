@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-THUMB_VERSION = "v6"
+THUMB_VERSION = "v7"
 _MAX_PAGES = 28
 _PROBE_SCALE = 0.28
 _RENDER_SCALE = 1.35
@@ -69,6 +69,11 @@ def render_artwork_thumbnail(
     try:
         if doc.page_count < 1:
             return None
+        spec_pix = _spec_sheet_thumbnail(doc)
+        if spec_pix is not None:
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            spec_pix.save(str(out_path))
+            return f"/media/planner_thumbs/{out_path.name}"
         ranked = _rank_pages(doc)
         pix = None
         for page_index, clip, _score, layout in ranked:
@@ -95,6 +100,130 @@ def render_artwork_thumbnail(
         return None
     finally:
         doc.close()
+
+
+_SPEC_MARKERS = (
+    "winding",
+    "product name",
+    "plate code",
+    "job name",
+    "artwork n",
+    "not color contract",
+    # Esko LAC bromide: etykiety tabeli są krzywymi, tekstem są wartości.
+    "lac bromide",
+    "print width",
+    "web type",
+    "lubna",
+)
+
+
+def _spec_sheet_thumbnail(doc):
+    """Crop artworku ze strony specyfikacji (Esko/Flexmar/Enfocus).
+
+    Układ tych plików: artwork u góry strony, tabela/legenda separacji
+    na dole, a dalsze strony to separacje (lakier/biel jako jednolity
+    prostokąt). Ranking kolorowości wybierał czasem właśnie taki
+    prostokąt albo całą stronę z legendą. Dla specyfikacji bierzemy
+    więc wyłącznie strony kompozytowe (1-3) i wycinamy obszar artworku
+    z górnych ~68% strony, odrzucając strony zdominowane przez jeden
+    płaski kolor (podgląd lakieru/bieli).
+    """
+    import fitz
+
+    best = None
+    best_score = -1.0
+    for index in range(min(int(doc.page_count), 3)):
+        page = doc.load_page(index)
+        try:
+            text = (page.get_text("text") or "").lower()
+        except Exception:  # noqa: BLE001
+            text = ""
+        if index == 0 and not any(marker in text for marker in _SPEC_MARKERS):
+            # Bez markerów specyfikacji na stronie 1 nie zgadujemy układu;
+            # wyjątek: legenda zamieniona na krzywe (brak tekstu) przy
+            # wielu stronach separacji o tym samym rozmiarze.
+            if text.strip() or int(doc.page_count) < 4:
+                return None
+        probe = page.get_pixmap(matrix=fitz.Matrix(0.35, 0.35), alpha=False)
+        width, height, samples = probe.width, probe.height, probe.samples
+        top_h = int(height * 0.68)
+        min_x, min_y, max_x, max_y = width, top_h, -1, -1
+        row_ink = [0] * top_h
+        col_ink = [0] * width
+        ink = 0
+        dark = 0
+        saturation_sum = 0
+        colors: dict[tuple[int, int, int], int] = {}
+        for y in range(top_h):
+            row = y * width * 3
+            for x in range(width):
+                o = row + x * 3
+                r, g, b = samples[o], samples[o + 1], samples[o + 2]
+                sat = max(r, g, b) - min(r, g, b)
+                lum = (r + g + b) // 3
+                if sat > 25 or lum < 205:
+                    ink += 1
+                    saturation_sum += sat
+                    if lum < 120:
+                        dark += 1
+                    row_ink[y] += 1
+                    col_ink[x] += 1
+                    if x < min_x:
+                        min_x = x
+                    if x > max_x:
+                        max_x = x
+                    if y < min_y:
+                        min_y = y
+                    if y > max_y:
+                        max_y = y
+                    key = (r >> 5, g >> 5, b >> 5)
+                    colors[key] = colors.get(key, 0) + 1
+        if max_x < 0 or ink < 200:
+            continue
+        # Odetnij rzadkie wiersze/kolumny (loga w nagłówku strony), żeby
+        # crop trzymał się artworku, a nie całej szerokości specyfikacji.
+        row_thr = max(3, width // 100)
+        col_thr = max(3, top_h // 100)
+        dense_rows = [y for y, n in enumerate(row_ink) if n >= row_thr]
+        dense_cols = [x for x, n in enumerate(col_ink) if n >= col_thr]
+        if dense_rows and dense_cols:
+            min_y, max_y = dense_rows[0], dense_rows[-1]
+            min_x, max_x = dense_cols[0], dense_cols[-1]
+        area_frac = ink / max(width * top_h, 1)
+        dominant = max(colors.values()) / ink if colors else 1.0
+        dark_frac = dark / ink
+        # Płaski prostokąt lakieru/bieli: jeden kolor, prawie brak ciemnych
+        # detali artworku (tekst, kontury).
+        if dominant > 0.55 and dark_frac < 0.01:
+            continue
+        mean_sat = saturation_sum / ink
+        # Czarna/szara płyta separacji ma zerową saturację; kompozyt z
+        # pierwszej strony wygrywa nawet przy ciemnym artworku.
+        if index > 0 and mean_sat < 8:
+            continue
+        score = min(mean_sat, 80.0) * 1.5 + dark_frac * 60.0 + min(area_frac, 0.6) * 40.0
+        score -= index * 15.0  # strona 1 jest kompozytem bez nakładki lakieru
+        if score <= best_score:
+            continue
+        rect = page.rect
+        pad_x = max(3.0, (max_x - min_x) * 0.02)
+        pad_y = max(3.0, (max_y - min_y) * 0.02)
+        clip = fitz.Rect(
+            rect.x0 + max(min_x - pad_x, 0) / width * rect.width,
+            rect.y0 + max(min_y - pad_y, 0) / height * rect.height,
+            rect.x0 + min(max_x + pad_x, width) / width * rect.width,
+            rect.y0 + min(max_y + pad_y, top_h) / height * rect.height,
+        )
+        if clip.width < 30 or clip.height < 30:
+            continue
+        scale = min(2.5, max(0.8, 780.0 / clip.width))
+        pix = page.get_pixmap(
+            matrix=fitz.Matrix(scale, scale), clip=clip, alpha=False,
+            colorspace=fitz.csRGB,
+        )
+        best = pix
+        best_score = score
+    return best
 
 
 def _render_page(page, *, clip=None):
