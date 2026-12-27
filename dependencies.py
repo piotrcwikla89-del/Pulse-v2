@@ -4,6 +4,7 @@ W produkcji ustaw SESSION_SECRET jako zmienną środowiskową.
 """
 from __future__ import annotations
 
+import os
 import sqlite3
 from typing import Generator
 
@@ -26,6 +27,9 @@ def get_db() -> Generator:
 
 
 def get_current_user(request: Request) -> dict | None:
+    if os.environ.get("PULSE_LOCAL_MODE", "").lower() in ("1", "true", "yes"):
+        # Program lokalny: jeden użytkownik, serwer tylko na 127.0.0.1, bez logowania.
+        return {"username": "planista", "role": "planista"}
     username = request.session.get("username")
     role = request.session.get("role")
     if username and role:

@@ -1,0 +1,18 @@
+# Zależności programu lokalnego Pulse Planista (Windows, offline).
+# Bez gunicorn/psycopg2/watchdog — lokalnie SQLite i jeden proces uvicorn.
+fastapi>=0.109,<1
+uvicorn[standard]>=0.27
+jinja2>=3.1
+starlette>=0.36
+itsdangerous>=2.0
+pydantic>=2.0
+python-multipart>=0.0.6
+pymupdf>=1.24.0
+tzdata>=2024.1
+Pillow>=10.0
+openpyxl>=3.1
+# OCR opcjonalny: program działa bez niego (tekst + wnętrze PDF).
+# Po zainstalowaniu tesseract-ocr na Windows doinstaluj:
+# pytesseract>=0.3.13
+# opencv-python-headless>=4.8,<5
+# numpy>=1.26

@@ -129,6 +129,9 @@ class _PgConnection:
 
 
 def _sqlite_db_path() -> str:
+    override = (os.environ.get("PULSE_DB_PATH") or "").strip()
+    if override:
+        return override
     if getattr(sys, "frozen", False):
         base = os.path.dirname(sys.executable)
     else:

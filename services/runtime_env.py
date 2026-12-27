@@ -7,6 +7,28 @@ import sys
 from pathlib import Path
 
 
+def is_local_mode() -> bool:
+    """Samodzielny program lokalny (Pulse Planista): SQLite, bez logowania, 127.0.0.1."""
+    return os.environ.get("PULSE_LOCAL_MODE", "").lower() in ("1", "true", "yes")
+
+
+def local_user_data_dir() -> Path:
+    """Katalog danych programu lokalnego: %APPDATA%/PulsePlanista / ~/.local/share."""
+    override = (os.environ.get("PULSE_DATA_DIR") or "").strip()
+    if override:
+        path = Path(override)
+    elif sys.platform.startswith("win"):
+        base = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
+        path = Path(base) / "PulsePlanista"
+    elif sys.platform == "darwin":
+        path = Path.home() / "Library" / "Application Support" / "PulsePlanista"
+    else:
+        base = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+        path = Path(base) / "PulsePlanista"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
 def is_render() -> bool:
     return os.environ.get("RENDER", "").lower() in ("true", "1", "yes")
 
@@ -23,6 +45,8 @@ def get_data_dir() -> Path:
         path = Path(override)
         path.mkdir(parents=True, exist_ok=True)
         return path
+    if is_local_mode():
+        return local_user_data_dir()
     if is_render():
         path = Path("/tmp/pulse_data")
         path.mkdir(parents=True, exist_ok=True)
@@ -47,7 +71,7 @@ def planner_thumbs_dir() -> Path:
     Lokalnie preferuj static/planner_thumbs gdy jest zapisywalny.
     """
 
-    if is_render():
+    if is_render() or is_local_mode():
         path = get_data_dir() / "planner_thumbs"
         path.mkdir(parents=True, exist_ok=True)
         return path

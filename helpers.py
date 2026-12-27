@@ -22,7 +22,9 @@ from time_utils import format_local_datetime, local_datetime_str, local_now, loc
 
 def get_base_path() -> str:
     if getattr(sys, "frozen", False):
-        return os.path.dirname(sys.executable)
+        # PyInstaller: templates/static są w katalogu tymczasowym bundla (_MEIPASS),
+        # a dane użytkownika trzymamy osobno (PULSE_DATA_DIR / PULSE_DB_PATH).
+        return getattr(sys, "_MEIPASS", os.path.dirname(sys.executable))
     return os.path.dirname(__file__)
 
 
