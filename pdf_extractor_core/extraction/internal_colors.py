@@ -60,7 +60,17 @@ def normalize_color_key(name: str) -> str:
     if len(tokens) >= 2 and tokens[-1] in {"1", "2"} and re.fullmatch(r"p\d+", tokens[0]):
         tokens = tokens[:-1]
     joined = "".join(tokens).replace("matte", "matt")
+    # PANTONE Yellow 012 C == P012, PANTONE Orange 021 C == P021,
+    # PANTONE metalico 10291 == P10291 (nazwa słowna + numer = kod P).
+    m = re.fullmatch(r"pantone[a-z]+(\d+)c?", joined)
+    if m and not joined.startswith("pantonecool") and not joined.startswith("pantonereflex"):
+        joined = "p" + m.group(1)
     joined = re.sub(r"^pantone", "p", joined)
+    # Polskie / skrócone aliasy spotykane w legendach Flexmar.
+    if joined == "foliaholo":
+        joined = "holographicfoil"
+    joined = re.sub(r"^whitef(solid|screen)$", r"whiteflexo\1", joined)
+    joined = re.sub(r"^biel(\d*)$", r"white\1", joined)
     joined = re.sub(r"^printed", "", joined)
     if joined in {"lakier", "varnisharea"}:
         joined = "varnish"
@@ -76,6 +86,11 @@ def color_keys(name: str) -> set[str]:
     """Zbiór kluczy równoważnych dla nazwy (warianty kolejności członów)."""
     key = normalize_color_key(name)
     keys = {key}
+    # Parser legendy ucina "White Flexo Solid" do "White Flexo".
+    if key == "whiteflexo":
+        keys.add("whiteflexosolid")
+    if key == "whiteflexosolid":
+        keys.add("whiteflexo")
     # ReflexBlue == PReflexBlue
     if key.startswith("reflex"):
         keys.add("p" + key)
@@ -103,6 +118,9 @@ def _keys_match(a: str, b: str) -> bool:
 _TECHNICAL_EXACT = {
     "all", "none", "cut", "cutter", "cutline", "siatka", "pattern",
     "registration", "dieline", "die", "eyemark", "eye mark",
+    # Kolory konstrukcji karty specyfikacji Flexmar (nie stacje):
+    # wymiary, tabelka legendy, linia cięcia, symulacja podłoża.
+    "dimensions", "tabelka", "ciecie", "cięcie", "substrate",
 }
 _PROCESS = {"cyan", "magenta", "yellow", "black"}
 
@@ -118,15 +136,19 @@ def classify_colorant(name: str) -> str:
         return "technical"
     if low.startswith("unmapped") or low.startswith("wymiary"):
         return "technical"
+    if "do not print" in low or "non-varnished" in low or "non varnished" in low:
+        return "technical"
+    if "substrate" in low:
+        return "technical"
     if key in _TECHNICAL_EXACT or low in _TECHNICAL_EXACT:
         return "technical"
-    if "varnish" in low or low == "lakier":
+    if "varnish" in low or "lakier" in low:
         return "varnish"
-    if "foil" in low:
+    if "foil" in low or "folia" in low:
         return "foil"
     if "primer" in low:
         return "primer"
-    if "white" in low:
+    if "white" in low or key.startswith("white"):
         return "white"
     if key in _PROCESS:
         return "process"
@@ -779,7 +801,7 @@ def reconcile_result(result: ExtractionResult, path: Path) -> ExtractionResult:
             internal_base = sum(1 for c in print_colors if _base_code(c.name) == base)
             if legend_base >= internal_base and legend_base >= 2:
                 continue
-        if any(_keys_match(color.name, r.color_name) for r in rows):
+        if any(_keys_match(color.name, r.color_name) for r in rows + added):
             continue
         pos = _find_name_position(words, color.name, width, height)
         station = _station_from_position(pos, width, height, words) if pos else None
@@ -894,6 +916,21 @@ def internal_only_result(
         return (0, sep) if sep is not None else (1, min(color.pages) if color.pages else 99)
 
     print_colors.sort(key=order)
+    # Warianty zapisu tej samej farby (magenta/Magenta, lakier/Varnish)
+    # to jedna separacja — zostaw pierwszy według kolejności separacji.
+    def _dedupe_key(name: str) -> str:
+        # Sufiks /1, /2, " 2" oznacza osobną stację tej samej farby
+        # (np. P306 i P306 2) — nie wolno ich scalać przy dedupe.
+        m = re.search(r"[/\s]([12])\s*$", name.strip())
+        suffix = f"#{m.group(1)}" if m else ""
+        return normalize_color_key(name) + suffix
+
+    deduped: list[InternalColor] = []
+    for color in print_colors:
+        if any(_dedupe_key(color.name) == _dedupe_key(kept.name) for kept in deduped):
+            continue
+        deduped.append(color)
+    print_colors = deduped
     rows = tuple(
         SeparationDraft(
             line_no=i,

@@ -31,6 +31,33 @@ def test_normalize_variants_match():
     assert ic._keys_match("PReﬂex Blue_raster", "PReflex Blue_raster")
 
 
+def test_normalize_batch238_aliases():
+    # Aliasy wykryte w pełnym wsadzie 238 artworków (2026-12-27).
+    assert ic._keys_match("PANTONE Yellow 012 C", "P012")
+    assert ic._keys_match("PANTONE Orange 021 C", "P021")
+    assert ic._keys_match("PANTONE metalico 10291", "P10291")
+    assert ic._keys_match("folia holo", "Holographic Foil")
+    assert ic._keys_match("White F Solid", "White Flexo Solid")
+    assert ic._keys_match("White F Screen", "White Flexo Screen")
+    assert ic._keys_match("Biel", "White")
+    assert ic._keys_match("biel3", "White3")
+    # Cool Gray / Reflex Blue to nazwy słowne, nie kod numeryczny.
+    assert not ic._keys_match("PANTONE Cool Gray 6 C", "P6")
+
+
+def test_classify_batch238_technical_and_polish():
+    for name in ("Dimensions", "tabelka", "ciecie", "Substrate_Do Not Print",
+                 "Silver Substrate", "non-varnished-area"):
+        assert ic.classify_colorant(name) == "technical", name
+    assert ic.classify_colorant("Biel") == "white"
+    assert ic.classify_colorant("biel3") == "white"
+    assert ic.classify_colorant("folia holo") == "foil"
+    assert ic.classify_colorant("Lakier") == "varnish"
+    # Soczewka i UVEyemark bywają prawdziwymi stacjami w legendzie.
+    assert ic.classify_colorant("Soczewka") == "print"
+    assert ic.classify_colorant("UVEyemark") == "print"
+
+
 def test_normalize_keeps_solid_raster_and_tone_line_distinct():
     assert not ic._keys_match("PReflex Blue_solid", "PReflex Blue_raster")
     assert not ic._keys_match("P281 TONE", "P281 LINE")
