@@ -297,11 +297,17 @@ def match_counts(cur) -> dict[str, int]:
     uncertain = by_origin.get("auto_no_artwork", 0) + uncertain_no_link
     manual = sum(v for k, v in by_origin.items() if k not in ("auto", "auto_no_artwork"))
     linked = auto + by_origin.get("auto_no_artwork", 0) + manual
+    cur.execute(
+        "SELECT COUNT(*) AS n FROM recipe_physical_checks c JOIN farby f ON f.id = c.farba_id "
+        "WHERE c.status='pending' AND COALESCE(f.status,'') != 'zutylizowana'"
+    )
+    physical = int(row_get(cur.fetchone(), "n") or 0)
     return {
         "active": active,
         "auto": auto,
         "uncertain": uncertain,
         "manual": manual,
+        "physical": physical,
         "unlinked": max(active - linked - uncertain_no_link, 0),
     }
 
@@ -343,9 +349,15 @@ def uncertain_queue(cur, *, limit: int = 200, offset: int = 0) -> list[dict[str,
         tuple(ids),
     )
     links = {int(r["farba_id"]): r for r in rows_dict(cur.fetchall()) if r.get("farba_id")}
+    cur.execute(
+        f"SELECT * FROM recipe_physical_checks WHERE farba_id IN ({marks}) AND status='pending'",
+        tuple(ids),
+    )
+    checks = {int(r["farba_id"]): r for r in rows_dict(cur.fetchall())}
     for paint in paints:
         paint["suggestions"] = cands.get(int(paint["id"]), [])[:5]
         paint["current_link"] = links.get(int(paint["id"]))
+        paint["physical_check"] = checks.get(int(paint["id"]))
         paint["uncertain_reason"] = _uncertain_reason(paint)
     return paints
 
@@ -401,4 +413,187 @@ def decide(cur, *, farba_id: int, recipe_id: int | None, actor: str) -> dict[str
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (key, paint.get("pantone"), paint.get("artwork") or "", recipe_id, decision, actor, now, now),
         )
+    # Rozstrzygnięta pozycja znika z listy weryfikacji fizycznej (notatka zostaje w historii).
+    cur.execute(
+        "UPDATE recipe_physical_checks SET status='resolved', resolved_at=?, resolved_recipe_id=?, updated_at=? "
+        "WHERE farba_id=? AND status='pending'",
+        (now, recipe_id, now, farba_id),
+    )
     return result
+
+
+# -- zatwierdzanie zbiorcze i weryfikacja fizyczna --------------------------
+
+def parse_pairs(values: list[str]) -> list[tuple[int, int]]:
+    """Parsuj wartości checkboxów 'farba_id:recipe_id' (recipe_id 0 = sama pozycja)."""
+    pairs: list[tuple[int, int]] = []
+    for value in values or []:
+        try:
+            farba_raw, _, recipe_raw = str(value).partition(":")
+            pairs.append((int(farba_raw), int(recipe_raw or 0)))
+        except (TypeError, ValueError):
+            continue
+    return pairs
+
+
+def _farba_row(cur, farba_id: int) -> dict[str, Any] | None:
+    cur.execute("SELECT * FROM farby WHERE id=?", (farba_id,))
+    row = cur.fetchone()
+    return row_dict_alias(row) if row else None
+
+
+def _recipe_exists(cur, recipe_id: int) -> bool:
+    cur.execute("SELECT id FROM recipes WHERE id=?", (recipe_id,))
+    return cur.fetchone() is not None
+
+
+def mark_physical(cur, *, farba_id: int, recipe_id: int | None, actor: str) -> dict[str, Any]:
+    """Oznacz pozycję (opcjonalnie z sugerowaną recepturą) do fizycznej weryfikacji."""
+    ensure_recipe_tables(cur)
+    paint = _farba_row(cur, farba_id)
+    if not paint:
+        raise ValueError("Nie znaleziono pozycji magazynowej")
+    if recipe_id and not _recipe_exists(cur, recipe_id):
+        raise ValueError("Nie znaleziono receptury")
+    now = local_datetime_str()
+    cur.execute(
+        "SELECT id, recipe_id FROM recipe_physical_checks WHERE farba_id=? AND status='pending'",
+        (farba_id,),
+    )
+    existing = cur.fetchone()
+    if existing:
+        check_id = int(row_get(existing, "id"))
+        cur.execute(
+            "UPDATE recipe_physical_checks SET recipe_id=?, actor=?, updated_at=? WHERE id=?",
+            (recipe_id or row_get(existing, "recipe_id"), actor, now, check_id),
+        )
+        return {"farba_id": farba_id, "check_id": check_id, "already": True}
+    cur.execute(
+        "INSERT INTO recipe_physical_checks (farba_id, recipe_id, status, actor, created_at, updated_at) "
+        "VALUES (?, ?, 'pending', ?, ?, ?)",
+        (farba_id, recipe_id, actor, now, now),
+    )
+    return {"farba_id": farba_id, "check_id": int(cur.lastrowid), "already": False}
+
+
+def unmark_physical(cur, *, farba_id: int, actor: str) -> bool:
+    """Zdejmij znacznik weryfikacji fizycznej bez rozstrzygania powiązania."""
+    ensure_recipe_tables(cur)
+    cur.execute(
+        "UPDATE recipe_physical_checks SET status='removed', actor=?, updated_at=? "
+        "WHERE farba_id=? AND status='pending'",
+        (actor, local_datetime_str(), farba_id),
+    )
+    return bool(cur.rowcount)
+
+
+def save_physical_note(cur, *, farba_id: int, note: str, actor: str) -> bool:
+    """Zapisz notatkę z etykiety wiadra przy pozycji do weryfikacji."""
+    ensure_recipe_tables(cur)
+    cur.execute(
+        "UPDATE recipe_physical_checks SET note=?, actor=?, updated_at=? "
+        "WHERE farba_id=? AND status='pending'",
+        ((note or "").strip()[:1000], actor, local_datetime_str(), farba_id),
+    )
+    return bool(cur.rowcount)
+
+
+def resolve_physical(cur, *, farba_id: int, recipe_id: int | None, note: str, actor: str) -> dict[str, Any]:
+    """Rozstrzygnij pozycję z listy weryfikacji: decyzja jako alias + zdjęcie z listy."""
+    if (note or "").strip():
+        save_physical_note(cur, farba_id=farba_id, note=note, actor=actor)
+    return decide(cur, farba_id=farba_id, recipe_id=recipe_id, actor=actor)
+
+
+def _shelf_key(paint: dict[str, Any]) -> tuple:
+    """Sortowanie naturalne po półce: P2 przed P10, liczby jako liczby."""
+    shelf = str(paint.get("polka") or "")
+    parts = [int(p) if p.isdigit() else p.casefold() for p in re.split(r"(\d+)", shelf) if p != ""]
+    return (0 if shelf else 1, parts, normalize_name(paint.get("pantone")), int(paint.get("id") or 0))
+
+
+def physical_queue(cur) -> list[dict[str, Any]]:
+    """Pozycje do fizycznej weryfikacji, posortowane po półce (do chodzenia po magazynie)."""
+    ensure_recipe_tables(cur)
+    cur.execute(
+        """
+        SELECT f.*, c.id AS check_id, c.recipe_id AS marked_recipe_id, c.note AS check_note,
+               c.created_at AS marked_at, r.source_name AS marked_recipe_name
+        FROM recipe_physical_checks c
+        JOIN farby f ON f.id = c.farba_id
+        LEFT JOIN recipes r ON r.id = c.recipe_id
+        WHERE c.status='pending' AND COALESCE(f.status,'') != 'zutylizowana'
+        """
+    )
+    paints = rows_dict(cur.fetchall())
+    if not paints:
+        return []
+    ids = [int(p["id"]) for p in paints]
+    marks = ",".join("?" for _ in ids)
+    cur.execute(
+        f"SELECT * FROM recipe_warehouse_candidates WHERE farba_id IN ({marks}) "
+        "ORDER BY farba_id, name_score DESC, id",
+        tuple(ids),
+    )
+    cands: dict[int, list[dict[str, Any]]] = {}
+    for row in rows_dict(cur.fetchall()):
+        row["reasons"] = json.loads(row.get("reasons_json") or "[]")
+        row["score"] = int(row.get("name_score") or 0)
+        cands.setdefault(int(row["farba_id"]), []).append(row)
+    for paint in paints:
+        paint["suggestions"] = cands.get(int(paint["id"]), [])[:5]
+    paints.sort(key=_shelf_key)
+    return paints
+
+
+def bulk_decide(cur, *, pairs: list[tuple[int, int]], action: str, actor: str) -> dict[str, Any]:
+    """Zbiorcza akcja na zaznaczonych parach w jednej transakcji (commit robi wywołujący).
+
+    action: 'approve' (zatwierdź pary), 'reject' (brak receptury dla pozycji),
+    'physical' (oznacz do weryfikacji fizycznej). Błędne pary są pomijane
+    z powodem, reszta zapisuje się normalnie.
+    """
+    ensure_recipe_tables(cur)
+    if action not in ("approve", "reject", "physical"):
+        raise ValueError(f"Nieznana akcja zbiorcza: {action}")
+    saved = 0
+    skipped: list[str] = []
+    seen: set[int] = set()
+    for farba_id, recipe_id in pairs:
+        if farba_id in seen:
+            skipped.append(f"pozycja #{farba_id}: zaznaczona więcej niż raz")
+            continue
+        seen.add(farba_id)
+        paint = _farba_row(cur, farba_id)
+        if not paint:
+            skipped.append(f"pozycja #{farba_id}: nie istnieje w magazynie")
+            continue
+        if (paint.get("status") or "") == "zutylizowana":
+            skipped.append(f"{paint.get('pantone')}: pozycja zutylizowana")
+            continue
+        if action == "approve" and not recipe_id:
+            skipped.append(f"{paint.get('pantone')}: brak wybranej receptury")
+            continue
+        if recipe_id and not _recipe_exists(cur, recipe_id):
+            skipped.append(f"{paint.get('pantone')}: receptura #{recipe_id} nie istnieje")
+            continue
+        if action == "physical":
+            mark_physical(cur, farba_id=farba_id, recipe_id=recipe_id or None, actor=actor)
+            saved += 1
+            continue
+        # Ręczna decyzja z wcześniejszego rozstrzygnięcia jest nietykalna.
+        cur.execute(
+            "SELECT recipe_id, link_origin FROM recipe_warehouse_links "
+            "WHERE farba_id=? AND status IN ('active','needs_reverification')",
+            (farba_id,),
+        )
+        link = cur.fetchone()
+        if link and (row_get(link, "link_origin") or "") in ("manual", "alias", "suggestion"):
+            if action == "approve" and int(row_get(link, "recipe_id")) == recipe_id:
+                skipped.append(f"{paint.get('pantone')}: już powiązana ręcznie z tą recepturą")
+            else:
+                skipped.append(f"{paint.get('pantone')}: ma już ręczną decyzję, pominięta")
+            continue
+        decide(cur, farba_id=farba_id, recipe_id=recipe_id if action == "approve" else None, actor=actor)
+        saved += 1
+    return {"saved": saved, "skipped": len(skipped), "reasons": skipped}

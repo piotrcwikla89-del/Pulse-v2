@@ -325,6 +325,25 @@ def create_recipe_tables(cur, execute) -> None:
         )
         """,
     )
+    # Kolejka zbiorcza: pary oznaczone do fizycznej weryfikacji przy magazynie.
+    execute(
+        cur,
+        f"""
+        CREATE TABLE IF NOT EXISTS recipe_physical_checks (
+            id {pk},
+            farba_id INTEGER NOT NULL,
+            recipe_id INTEGER,
+            note TEXT,
+            status TEXT NOT NULL DEFAULT 'pending',
+            actor TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            resolved_at TIMESTAMP,
+            resolved_recipe_id INTEGER
+        )
+        """,
+    )
+    execute(cur, "CREATE INDEX IF NOT EXISTS idx_physical_checks_pending ON recipe_physical_checks(status, farba_id)")
     execute(cur, "CREATE INDEX IF NOT EXISTS idx_recipes_normalized ON recipes(normalized_name)")
     execute(cur, "CREATE INDEX IF NOT EXISTS idx_recipes_color ON recipes(color_code)")
     execute(cur, "SELECT value FROM recipe_settings WHERE key=?", ("similarity_threshold",))
