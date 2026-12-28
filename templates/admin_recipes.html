@@ -69,11 +69,14 @@
                     <button class="btn btn-primary w-100" type="submit"><i class="fas fa-upload"></i> Importuj i powiąż magazyn</button>
                 </div>
             </form>
-            <div class="row g-3 mt-2">
-                <div class="col-md-3"><div class="card border-success"><div class="card-body py-2"><div class="small text-muted">Powiązane automatycznie</div><strong class="fs-4">{{ match_counts.auto }}</strong></div></div></div>
-                <div class="col-md-3"><div class="card border-warning"><div class="card-body py-2"><div class="small text-muted">Niepewne — z sugestiami poniżej</div><strong class="fs-4">{{ match_counts.uncertain }}</strong></div></div></div>
-                <div class="col-md-3"><div class="card border-danger"><div class="card-body py-2"><div class="small text-muted">Bez powiązania</div><strong class="fs-4">{{ match_counts.unlinked }}</strong></div></div></div>
-                <div class="col-md-3"><div class="card"><div class="card-body py-2"><div class="small text-muted">Powiązane ręcznie / alias</div><strong class="fs-4">{{ match_counts.manual }}</strong>
+            <div class="row row-cols-2 row-cols-md-5 g-3 mt-2">
+                <div class="col"><div class="card border-success"><div class="card-body py-2"><div class="small text-muted">Powiązane automatycznie</div><strong class="fs-4">{{ match_counts.auto }}</strong></div></div></div>
+                <div class="col"><div class="card border-warning"><div class="card-body py-2"><div class="small text-muted">Niepewne — z sugestiami poniżej</div><strong class="fs-4">{{ match_counts.uncertain }}</strong></div></div></div>
+                <div class="col"><div class="card border-danger"><div class="card-body py-2"><div class="small text-muted">Bez powiązania</div><strong class="fs-4">{{ match_counts.unlinked }}</strong></div></div></div>
+                <div class="col"><div class="card border-info"><div class="card-body py-2"><div class="small text-muted">Do weryfikacji fizycznej</div><strong class="fs-4">{{ match_counts.physical }}</strong>
+                    <div class="mt-1"><a class="btn btn-sm btn-outline-info" href="/admin/receptury/weryfikacja">Otwórz listę (wg półki)</a></div>
+                </div></div></div>
+                <div class="col"><div class="card"><div class="card-body py-2"><div class="small text-muted">Powiązane ręcznie / alias</div><strong class="fs-4">{{ match_counts.manual }}</strong>
                     <form method="post" action="/admin/receptury/rematch" class="mt-1"><button class="btn btn-sm btn-outline-dark">Przelicz powiązania</button></form>
                 </div></div></div>
             </div>
@@ -82,33 +85,58 @@
 
     <div class="card shadow-sm mb-4" id="kolejka">
         <div class="card-header bg-warning">Niepowiązane i niepewne pozycje magazynu — sugestie do zatwierdzenia ({{ queue|length }}{% if match_counts.uncertain + match_counts.unlinked > queue|length %} z {{ match_counts.uncertain + match_counts.unlinked }}{% endif %})</div>
-        <div class="card-body p-0">
+        <div class="card-body">
+            <p class="small text-muted mb-2">Zaznacz pary (pozycja + sugerowana receptura) i zatwierdź je naraz jednym przyciskiem. Zaznaczone możesz też oznaczyć do fizycznej weryfikacji przy magazynie — trafią na <a href="/admin/receptury/weryfikacja">listę wg półki</a>. Nic nie zapisuje się do kliknięcia przycisku akcji.</p>
+            <form id="bulk-form" method="post" action="/admin/receptury/decide-bulk"></form>
+            <div class="d-flex flex-wrap gap-2 align-items-center mb-3 sticky-top bg-white py-2" style="top:0; z-index:5;">
+                <button type="button" id="bulk-select-all" class="btn btn-sm btn-outline-dark">Zaznacz wszystkie widoczne</button>
+                <button type="button" id="bulk-clear" class="btn btn-sm btn-outline-secondary">Odznacz</button>
+                <span class="small text-muted">Zaznaczono: <strong id="bulk-count">0</strong></span>
+                <button type="submit" form="bulk-form" name="action" value="approve" id="bulk-approve" class="btn btn-success" disabled>✓ Zatwierdź zaznaczone (0)</button>
+                <button type="submit" form="bulk-form" name="action" value="physical" id="bulk-physical" class="btn btn-outline-info" disabled>🔍 Do weryfikacji fizycznej</button>
+                <button type="submit" form="bulk-form" name="action" value="reject" id="bulk-reject" class="btn btn-outline-danger" disabled>Brak receptury dla zaznaczonych</button>
+            </div>
             <div class="table-responsive">
             <table class="table table-sm align-middle mb-0">
-                <thead><tr><th>Pozycja magazynu</th><th>Artwork</th><th>Półka / status</th><th>Dlaczego niepewna</th><th>Sugerowane receptury (punktacja i powód)</th><th>Decyzja</th></tr></thead>
+                <thead><tr><th>Pozycja magazynu</th><th>Artwork</th><th>Półka / status</th><th>Dlaczego niepewna</th><th>Sugerowane receptury — zaznacz parę</th><th>Decyzja pojedyncza</th></tr></thead>
                 <tbody>
                 {% for p in queue %}
                     <tr>
-                        <td><strong>{{ p.pantone }}</strong>{% if p.current_link %}<div class="small text-muted">obecnie: receptura #{{ p.current_link.recipe_id }} (bez artworku)</div>{% endif %}</td>
+                        <td><strong>{{ p.pantone }}</strong>
+                            {% if p.physical_check %}<span class="badge text-bg-info">do weryfikacji fizycznej</span>{% endif %}
+                            {% if p.current_link %}<div class="small text-muted">obecnie: receptura #{{ p.current_link.recipe_id }} (bez artworku)</div>{% endif %}
+                        </td>
                         <td>{{ p.artwork or '—' }}</td>
                         <td class="small">{{ p.polka or '—' }} / {{ p.status }}</td>
                         <td class="small">{{ p.uncertain_reason }}</td>
                         <td class="small">
                         {% for s in p.suggestions %}
-                            <div class="mb-1">
+                            <div class="mb-1 form-check">
+                                <input class="form-check-input pair-check" type="checkbox" form="bulk-form" name="pair"
+                                       value="{{ p.id }}:{{ s.recipe_id }}" data-farba="{{ p.id }}" id="pair-{{ p.id }}-{{ s.recipe_id }}">
+                                <label class="form-check-label" for="pair-{{ p.id }}-{{ s.recipe_id }}"><strong>{{ s.recipe_name }}</strong></label>
+                                <span class="badge text-bg-secondary">{{ s.score }} pkt</span>
+                                <span class="text-muted">{{ s.reasons|join('; ') }}</span>
                                 <form method="post" action="/admin/receptury/decide" class="d-inline">
                                     <input type="hidden" name="farba_id" value="{{ p.id }}">
                                     <input type="hidden" name="recipe_id" value="{{ s.recipe_id }}">
-                                    <button class="btn btn-sm btn-outline-success" title="Zatwierdź tę recepturę">✓ {{ s.recipe_name }}</button>
+                                    <button class="btn btn-sm btn-link p-0" title="Zatwierdź tylko tę parę od razu">✓ tylko ta</button>
                                 </form>
-                                <span class="badge text-bg-secondary">{{ s.score }} pkt</span>
-                                <span class="text-muted">{{ s.reasons|join('; ') }}</span>
                             </div>
                         {% else %}
-                            <span class="text-muted">brak sugestii — receptury nie ma w eksporcie z dyspensera</span>
+                            <div class="form-check">
+                                <input class="form-check-input pair-check" type="checkbox" form="bulk-form" name="pair"
+                                       value="{{ p.id }}:0" data-farba="{{ p.id }}" id="pair-{{ p.id }}-0">
+                                <label class="form-check-label text-muted" for="pair-{{ p.id }}-0">brak sugestii — receptury nie ma w eksporcie z dyspensera (zaznacz do weryfikacji albo „brak receptury”)</label>
+                            </div>
                         {% endfor %}
                         </td>
                         <td>
+                            <form method="post" action="/admin/receptury/physical/mark" class="mb-1">
+                                <input type="hidden" name="farba_id" value="{{ p.id }}">
+                                <input type="hidden" name="recipe_id" value="0">
+                                <button class="btn btn-sm btn-outline-info">🔍 Do weryfikacji</button>
+                            </form>
                             <form method="post" action="/admin/receptury/decide">
                                 <input type="hidden" name="farba_id" value="{{ p.id }}">
                                 <input type="hidden" name="recipe_id" value="0">
@@ -254,6 +282,35 @@
         </div>
     </div>
 </div>
+<script>
+(function () {
+    const checks = Array.from(document.querySelectorAll('.pair-check'));
+    const countEl = document.getElementById('bulk-count');
+    const approveBtn = document.getElementById('bulk-approve');
+    const physicalBtn = document.getElementById('bulk-physical');
+    const rejectBtn = document.getElementById('bulk-reject');
+    function refresh() {
+        const n = checks.filter(c => c.checked).length;
+        countEl.textContent = n;
+        approveBtn.textContent = '✓ Zatwierdź zaznaczone (' + n + ')';
+        [approveBtn, physicalBtn, rejectBtn].forEach(b => b.disabled = n === 0);
+    }
+    checks.forEach(c => c.addEventListener('change', () => {
+        if (c.checked) checks.forEach(o => { if (o !== c && o.dataset.farba === c.dataset.farba) o.checked = false; });
+        refresh();
+    }));
+    document.getElementById('bulk-select-all').addEventListener('click', () => {
+        const seen = new Set();
+        checks.forEach(c => { c.checked = !seen.has(c.dataset.farba); seen.add(c.dataset.farba); });
+        refresh();
+    });
+    document.getElementById('bulk-clear').addEventListener('click', () => {
+        checks.forEach(c => c.checked = false);
+        refresh();
+    });
+    refresh();
+})();
+</script>
 <script>
 (function () {
     const panel = document.getElementById('job-panel');

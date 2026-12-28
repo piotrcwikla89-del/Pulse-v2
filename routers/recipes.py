@@ -9,7 +9,19 @@ from starlette.requests import Request
 from dependencies import get_db, require_admin, require_auth
 from helpers import render_template
 from services.recipes.dbutil import json_safe
-from services.recipes.automatch import decide, match_counts, rebuild_links, uncertain_queue
+from services.recipes.automatch import (
+    bulk_decide,
+    decide,
+    mark_physical,
+    match_counts,
+    parse_pairs,
+    physical_queue,
+    rebuild_links,
+    resolve_physical,
+    save_physical_note,
+    uncertain_queue,
+    unmark_physical,
+)
 from services.recipes.importer import create_preview, get_batch, list_batches
 from services.recipes.simple_import import import_files
 from services.recipes.jobs import (
@@ -142,6 +154,136 @@ def admin_recipe_decide(
         conn.rollback()
         return RedirectResponse(f"/admin/receptury?error={exc}#kolejka", status_code=303)
     return RedirectResponse("/admin/receptury?success=Zapisano+decyzję#kolejka", status_code=303)
+
+@router.post("/admin/receptury/decide-bulk")
+def admin_recipe_decide_bulk(
+    request: Request,
+    admin=Depends(require_admin),
+    conn=Depends(get_db),
+    pair: list[str] = Form([]),
+    action: str = Form("approve"),
+):
+    """Akcja zbiorcza na zaznaczonych parach: zatwierdź / brak receptury / do weryfikacji."""
+    from urllib.parse import quote
+
+    cur = conn.cursor()
+    pairs = parse_pairs(pair)
+    if not pairs:
+        return RedirectResponse("/admin/receptury?error=Nie+zaznaczono+żadnej+pary#kolejka", status_code=303)
+    try:
+        result = bulk_decide(cur, pairs=pairs, action=action, actor=admin["username"])
+        conn.commit()
+    except Exception as exc:  # noqa: BLE001
+        conn.rollback()
+        return RedirectResponse(f"/admin/receptury?error={quote(str(exc))}#kolejka", status_code=303)
+    labels = {
+        "approve": "Zatwierdzono powiązania",
+        "reject": "Oznaczono jako brak receptury",
+        "physical": "Oznaczono do weryfikacji fizycznej",
+    }
+    msg = f"{labels.get(action, 'Zapisano')}: {result['saved']}."
+    if result["skipped"]:
+        msg += f" Pominięto {result['skipped']}: " + "; ".join(result["reasons"][:5])
+    anchor = "#kolejka"
+    return RedirectResponse(f"/admin/receptury?success={quote(msg)}{anchor}", status_code=303)
+
+
+@router.get("/admin/receptury/weryfikacja")
+def admin_recipe_physical(
+    request: Request,
+    admin=Depends(require_admin),
+    conn=Depends(get_db),
+    error: str = Query(""),
+    success: str = Query(""),
+):
+    """Lista do fizycznej weryfikacji przy magazynie, posortowana po półce."""
+    cur = conn.cursor()
+    ensure_recipe_tables(cur)
+    conn.commit()
+    return render_template(
+        "admin_recipe_physical.html",
+        {
+            "user": admin,
+            "items": physical_queue(cur),
+            "match_counts": match_counts(cur),
+            "error": error,
+            "success": success,
+        },
+    )
+
+
+@router.post("/admin/receptury/physical/mark")
+def admin_recipe_physical_mark(
+    request: Request,
+    admin=Depends(require_admin),
+    conn=Depends(get_db),
+    farba_id: int = Form(...),
+    recipe_id: int = Form(0),
+):
+    cur = conn.cursor()
+    try:
+        mark_physical(cur, farba_id=farba_id, recipe_id=recipe_id or None, actor=admin["username"])
+        conn.commit()
+    except Exception as exc:  # noqa: BLE001
+        conn.rollback()
+        return RedirectResponse(f"/admin/receptury?error={exc}#kolejka", status_code=303)
+    return RedirectResponse(
+        "/admin/receptury?success=Oznaczono+do+weryfikacji+fizycznej#kolejka", status_code=303
+    )
+
+
+@router.post("/admin/receptury/physical/unmark")
+def admin_recipe_physical_unmark(
+    request: Request,
+    admin=Depends(require_admin),
+    conn=Depends(get_db),
+    farba_id: int = Form(...),
+):
+    cur = conn.cursor()
+    unmark_physical(cur, farba_id=farba_id, actor=admin["username"])
+    conn.commit()
+    return RedirectResponse(
+        "/admin/receptury/weryfikacja?success=Zdjęto+znacznik+weryfikacji", status_code=303
+    )
+
+
+@router.post("/admin/receptury/physical/note")
+def admin_recipe_physical_note(
+    request: Request,
+    admin=Depends(require_admin),
+    conn=Depends(get_db),
+    farba_id: int = Form(...),
+    note: str = Form(""),
+):
+    cur = conn.cursor()
+    save_physical_note(cur, farba_id=farba_id, note=note, actor=admin["username"])
+    conn.commit()
+    return RedirectResponse("/admin/receptury/weryfikacja?success=Zapisano+notatkę", status_code=303)
+
+
+@router.post("/admin/receptury/physical/resolve")
+def admin_recipe_physical_resolve(
+    request: Request,
+    admin=Depends(require_admin),
+    conn=Depends(get_db),
+    farba_id: int = Form(...),
+    recipe_id: int = Form(0),
+    note: str = Form(""),
+):
+    """Rozstrzygnięcie przy magazynie: receptura z etykiety albo brak receptury."""
+    cur = conn.cursor()
+    try:
+        resolve_physical(
+            cur, farba_id=farba_id, recipe_id=recipe_id or None, note=note, actor=admin["username"]
+        )
+        conn.commit()
+    except Exception as exc:  # noqa: BLE001
+        conn.rollback()
+        return RedirectResponse(f"/admin/receptury/weryfikacja?error={exc}", status_code=303)
+    return RedirectResponse(
+        "/admin/receptury/weryfikacja?success=Rozstrzygnięto+i+zapisano+powiązanie", status_code=303
+    )
+
 
 @router.post("/admin/receptury/import/preview")
 async def admin_recipe_import_preview(
