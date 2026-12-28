@@ -17,7 +17,7 @@
     <div class="d-flex justify-content-between align-items-center mb-3">
         <div>
             <h1 class="mb-1"><i class="fas fa-flask"></i> Rejestr receptur i powiązania z magazynem</h1>
-            <p class="text-muted mb-0">Rejestr jest niezależny od magazynu. Powiązanie powstaje dopiero po zatwierdzeniu.</p>
+            <p class="text-muted mb-0">Wrzuć pliki z dyspensera — receptury i powiązania z magazynem policzą się same. Niepewne pozycje czekają poniżej z sugestiami.</p>
         </div>
         <div>
             <a href="/admin" class="btn btn-secondary btn-sm">Panel admina</a>
@@ -58,17 +58,71 @@
     {% endif %}
 
     <div class="card shadow-sm mb-4">
-        <div class="card-header bg-primary text-white">Import zestawu plików źródłowych</div>
+        <div class="card-header bg-primary text-white">Import z dyspensera farb</div>
         <div class="card-body">
-            <p class="small text-muted">Wymagane: plik składów (katalog albo MOD) oraz type10 i type40. Pliki type11 i type12 są rozpoznawane i pomijane. Typ pliku wynika ze struktury, nie z nazwy.</p>
-            <form method="post" action="/admin/receptury/import/preview" enctype="multipart/form-data" class="row g-2 align-items-end">
+            <p class="small text-muted">Wrzuć dowolny plik lub pliki z dyspensera, w dowolnej kolejności: katalog receptur, MOD, historię dozowania (typ 10/40), typy 11/12. Typ wykrywamy ze struktury, żaden plik nie jest obowiązkowy, import działa od razu i można go powtarzać — te same dane nie zdublują się. Po imporcie magazyn powiąże się z recepturami automatycznie.</p>
+            <form method="post" action="/admin/receptury/import" enctype="multipart/form-data" class="row g-2 align-items-end">
                 <div class="col-md-8">
                     <input type="file" name="pliki" class="form-control" multiple required>
                 </div>
                 <div class="col-md-4">
-                    <button class="btn btn-primary w-100" type="submit"><i class="fas fa-search"></i> Analizuj zestaw</button>
+                    <button class="btn btn-primary w-100" type="submit"><i class="fas fa-upload"></i> Importuj i powiąż magazyn</button>
                 </div>
             </form>
+            <div class="row g-3 mt-2">
+                <div class="col-md-3"><div class="card border-success"><div class="card-body py-2"><div class="small text-muted">Powiązane automatycznie</div><strong class="fs-4">{{ match_counts.auto }}</strong></div></div></div>
+                <div class="col-md-3"><div class="card border-warning"><div class="card-body py-2"><div class="small text-muted">Niepewne — z sugestiami poniżej</div><strong class="fs-4">{{ match_counts.uncertain }}</strong></div></div></div>
+                <div class="col-md-3"><div class="card border-danger"><div class="card-body py-2"><div class="small text-muted">Bez powiązania</div><strong class="fs-4">{{ match_counts.unlinked }}</strong></div></div></div>
+                <div class="col-md-3"><div class="card"><div class="card-body py-2"><div class="small text-muted">Powiązane ręcznie / alias</div><strong class="fs-4">{{ match_counts.manual }}</strong>
+                    <form method="post" action="/admin/receptury/rematch" class="mt-1"><button class="btn btn-sm btn-outline-dark">Przelicz powiązania</button></form>
+                </div></div></div>
+            </div>
+        </div>
+    </div>
+
+    <div class="card shadow-sm mb-4" id="kolejka">
+        <div class="card-header bg-warning">Niepowiązane i niepewne pozycje magazynu — sugestie do zatwierdzenia ({{ queue|length }}{% if match_counts.uncertain + match_counts.unlinked > queue|length %} z {{ match_counts.uncertain + match_counts.unlinked }}{% endif %})</div>
+        <div class="card-body p-0">
+            <div class="table-responsive">
+            <table class="table table-sm align-middle mb-0">
+                <thead><tr><th>Pozycja magazynu</th><th>Artwork</th><th>Półka / status</th><th>Dlaczego niepewna</th><th>Sugerowane receptury (punktacja i powód)</th><th>Decyzja</th></tr></thead>
+                <tbody>
+                {% for p in queue %}
+                    <tr>
+                        <td><strong>{{ p.pantone }}</strong>{% if p.current_link %}<div class="small text-muted">obecnie: receptura #{{ p.current_link.recipe_id }} (bez artworku)</div>{% endif %}</td>
+                        <td>{{ p.artwork or '—' }}</td>
+                        <td class="small">{{ p.polka or '—' }} / {{ p.status }}</td>
+                        <td class="small">{{ p.uncertain_reason }}</td>
+                        <td class="small">
+                        {% for s in p.suggestions %}
+                            <div class="mb-1">
+                                <form method="post" action="/admin/receptury/decide" class="d-inline">
+                                    <input type="hidden" name="farba_id" value="{{ p.id }}">
+                                    <input type="hidden" name="recipe_id" value="{{ s.recipe_id }}">
+                                    <button class="btn btn-sm btn-outline-success" title="Zatwierdź tę recepturę">✓ {{ s.recipe_name }}</button>
+                                </form>
+                                <span class="badge text-bg-secondary">{{ s.score }} pkt</span>
+                                <span class="text-muted">{{ s.reasons|join('; ') }}</span>
+                            </div>
+                        {% else %}
+                            <span class="text-muted">brak sugestii — receptury nie ma w eksporcie z dyspensera</span>
+                        {% endfor %}
+                        </td>
+                        <td>
+                            <form method="post" action="/admin/receptury/decide">
+                                <input type="hidden" name="farba_id" value="{{ p.id }}">
+                                <input type="hidden" name="recipe_id" value="0">
+                                <button class="btn btn-sm btn-outline-danger">Brak receptury</button>
+                            </form>
+                            <a class="small" href="/admin/receptury?q={{ p.pantone|urlencode }}">szukaj innej receptury</a>
+                        </td>
+                    </tr>
+                {% else %}
+                    <tr><td colspan="6" class="text-muted p-3">Kolejka pusta — wszystkie aktywne pozycje są powiązane pewnie albo ręcznie. 🎉</td></tr>
+                {% endfor %}
+                </tbody>
+            </table>
+            </div>
         </div>
     </div>
 
@@ -77,7 +131,7 @@
             <span>Kartoteka kolorów</span>
             <div>
                 <form method="post" action="/admin/receptury/candidates/rebuild" class="d-inline">
-                    <button class="btn btn-sm btn-outline-dark">Przelicz kandydatów magazynu</button>
+                    <button class="btn btn-sm btn-outline-dark">Przelicz kandydatów (stary tryb)</button>
                 </form>
                 <a href="/admin/receptury/similarity" class="btn btn-sm btn-outline-primary">Podobieństwo składów</a>
             </div>

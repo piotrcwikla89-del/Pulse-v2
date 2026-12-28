@@ -9,7 +9,9 @@ from starlette.requests import Request
 from dependencies import get_db, require_admin, require_auth
 from helpers import render_template
 from services.recipes.dbutil import json_safe
+from services.recipes.automatch import decide, match_counts, rebuild_links, uncertain_queue
 from services.recipes.importer import create_preview, get_batch, list_batches
+from services.recipes.simple_import import import_files
 from services.recipes.jobs import (
     active_job,
     enqueue_commit,
@@ -68,12 +70,78 @@ def admin_recipes(
             "status_labels": STATUS_LABELS,
             "sort_labels": SORT_LABELS,
             "batches": list_batches(cur),
+            "match_counts": match_counts(cur),
+            "queue": uncertain_queue(cur, limit=100),
             "job": active_job(cur),
             "error": error,
             "success": success,
         },
     )
 
+
+
+@router.post("/admin/receptury/import")
+async def admin_recipe_import_v2(
+    request: Request,
+    admin=Depends(require_admin),
+    conn=Depends(get_db),
+    pliki: list[UploadFile] = File(...),
+):
+    """Import v2: dowolny plik dyspensera, od razu, bez preview. Po imporcie auto-matching."""
+    files = []
+    for item in pliki:
+        raw = await item.read()
+        if raw:
+            files.append((item.filename or "upload.bin", raw))
+    cur = conn.cursor()
+    try:
+        summary = import_files(cur, files, actor=admin["username"])
+        conn.commit()
+    except Exception as exc:  # noqa: BLE001
+        conn.rollback()
+        return RedirectResponse(f"/admin/receptury?error={exc}", status_code=303)
+    m = summary.get("matching") or {}
+    msg = (
+        f"Import gotowy: {summary['recipes_new']} nowych receptur "
+        f"(z historii {summary['recipes_from_history']}), {summary['versions_new']} nowych wersji składu, "
+        f"{summary['history_new']} nowych dozowań. Magazyn: {m.get('auto', 0)} powiązanych automatycznie, "
+        f"{m.get('uncertain', 0)} niepewnych z sugestiami, {m.get('unlinked', 0)} bez powiązania."
+    )
+    from urllib.parse import quote
+    return RedirectResponse(f"/admin/receptury?success={quote(msg)}#kolejka", status_code=303)
+
+
+@router.post("/admin/receptury/rematch")
+def admin_recipe_rematch(request: Request, admin=Depends(require_admin), conn=Depends(get_db)):
+    cur = conn.cursor()
+    try:
+        stats = rebuild_links(cur)
+        conn.commit()
+    except Exception as exc:  # noqa: BLE001
+        conn.rollback()
+        return RedirectResponse(f"/admin/receptury?error={exc}", status_code=303)
+    from urllib.parse import quote
+    msg = f"Przeliczono powiązania: {stats['auto']} automatycznych, {stats['uncertain']} niepewnych, {stats['unlinked']} bez powiązania."
+    return RedirectResponse(f"/admin/receptury?success={quote(msg)}#kolejka", status_code=303)
+
+
+@router.post("/admin/receptury/decide")
+def admin_recipe_decide(
+    request: Request,
+    admin=Depends(require_admin),
+    conn=Depends(get_db),
+    farba_id: int = Form(...),
+    recipe_id: int = Form(0),
+):
+    """Decyzja z kolejki: recipe_id>0 zatwierdza/wybiera recepturę, 0 = brak receptury."""
+    cur = conn.cursor()
+    try:
+        decide(cur, farba_id=farba_id, recipe_id=recipe_id or None, actor=admin["username"])
+        conn.commit()
+    except Exception as exc:  # noqa: BLE001
+        conn.rollback()
+        return RedirectResponse(f"/admin/receptury?error={exc}#kolejka", status_code=303)
+    return RedirectResponse("/admin/receptury?success=Zapisano+decyzję#kolejka", status_code=303)
 
 @router.post("/admin/receptury/import/preview")
 async def admin_recipe_import_preview(
