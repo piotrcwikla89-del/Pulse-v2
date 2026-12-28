@@ -65,3 +65,47 @@ def composition_hash(components: Iterable[tuple[str, float]]) -> str:
 def fingerprint(*parts: object) -> str:
     blob = json.dumps(parts, ensure_ascii=False, separators=(",", ":"), default=str)
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+def normalize_name(value: str | None) -> str:
+    """Klucz tożsamości v2: trim, jedna spacja, casefold. Spacje/wielkość liter nie dzielą receptur."""
+    return " ".join(exact_name(value).split()).casefold()
+
+
+_PANTONE_RE = re.compile(r"^pantone\s*(\d{3,5})\s*c?$", re.IGNORECASE)
+_COLOR_TOKEN_RE = re.compile(r"^[A-Za-z]{1,4}\d[\w./-]*$|^[A-Za-z][\w./-]*-\d+$")
+
+
+def color_code(name: str | None) -> str:
+    """Kod koloru = pierwszy token nazwy (P8143, BLACK-1, CG11, APLA...), znormalizowany."""
+    tokens = normalize_name(name).split()
+    if not tokens:
+        return ""
+    if tokens[0] == "pantone" and len(tokens) > 1:
+        return "p" + tokens[1].rstrip("c")
+    m = _PANTONE_RE.match(" ".join(tokens[:2]))
+    if m:
+        return "p" + m.group(1)
+    return tokens[0].strip(".,;")
+
+
+VARIANT_ALIASES = {
+    "line/tone": "l/t", "l/t": "l/t", "line": "line", "tone": "tone",
+    "raster/solid": "r/s", "r/s": "r/s", "raster": "raster", "solid": "solid",
+    "txt": "txt", "tx": "txt", "lm": "lm", "v2": "v2", "abl": "abl", "pbl": "pbl",
+}
+
+
+def variant_tokens(name: str | None) -> set[str]:
+    out = set()
+    for tok in normalize_name(name).replace(",", " ").split():
+        if tok in VARIANT_ALIASES:
+            out.add(VARIANT_ALIASES[tok])
+        m = re.search(r"-(\d)$", tok)
+        if m and tok not in ("-",):
+            out.add("-" + m.group(1))
+    return out
+
+
+def warehouse_key(pantone: str | None, artwork: str | None) -> str:
+    return normalize_name(pantone) + "|" + normalize_name(artwork)

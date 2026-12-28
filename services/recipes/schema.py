@@ -304,6 +304,29 @@ def create_recipe_tables(cur, execute) -> None:
         execute(cur, sql)
     _add_column(cur, execute, "recipe_import_files", "content", _blob())
     _add_column(cur, execute, "recipe_jobs", "worker_pid", "INTEGER")
+    # Import v2: znormalizowana tożsamość, kod koloru, ostatnie dozowanie, aliasy decyzji.
+    _add_column(cur, execute, "recipes", "normalized_name", "TEXT")
+    _add_column(cur, execute, "recipes", "color_code", "TEXT")
+    _add_column(cur, execute, "recipes", "last_dispensed_at", "TEXT")
+    _add_column(cur, execute, "recipe_versions", "source_date", "TEXT")
+    execute(
+        cur,
+        f"""
+        CREATE TABLE IF NOT EXISTS recipe_aliases (
+            id {pk},
+            warehouse_key TEXT NOT NULL UNIQUE,
+            warehouse_name TEXT,
+            warehouse_artwork TEXT,
+            recipe_id INTEGER,
+            decision TEXT NOT NULL DEFAULT 'linked',
+            actor TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """,
+    )
+    execute(cur, "CREATE INDEX IF NOT EXISTS idx_recipes_normalized ON recipes(normalized_name)")
+    execute(cur, "CREATE INDEX IF NOT EXISTS idx_recipes_color ON recipes(color_code)")
     execute(cur, "SELECT value FROM recipe_settings WHERE key=?", ("similarity_threshold",))
     if not cur.fetchone():
         execute(
