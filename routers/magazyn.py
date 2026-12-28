@@ -661,6 +661,20 @@ def export_raport_utylizacji(
     })
 
 
+@router.get("/magazyn/export")
+def export_magazyn_csv(user=Depends(require_auth), conn=Depends(get_db)):
+    """Eksport całego stanu magazynu farb (pozycje, nie historia operacji)."""
+    from services.magazyn_export import build_magazyn_csv
+
+    content = build_magazyn_csv(conn.cursor())
+    filename = f"magazyn_farb_{local_date_str()}.csv"
+    return StreamingResponse(
+        io.StringIO(content),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f"attachment; filename={filename}"},
+    )
+
+
 @router.get("/export")
 def export_csv(user=Depends(require_auth), conn=Depends(get_db)):
     cur = conn.cursor()
