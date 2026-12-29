@@ -22,7 +22,7 @@ from services.recipes.identity import (
     variant_tokens,
     warehouse_key,
 )
-from services.recipes.links import approve_link, unlink
+from services.recipes.links import approve_link, fill_warehouse_artwork, unlink
 from services.recipes.schema import ensure_recipe_tables
 from time_utils import local_datetime_str
 
@@ -179,7 +179,7 @@ def rebuild_links(cur) -> dict[str, int]:
     )
     cur.execute("DELETE FROM recipe_warehouse_candidates")
 
-    stats = {"auto": 0, "uncertain": 0, "unlinked": 0, "manual": 0, "rejected": 0, "candidates": 0}
+    stats = {"auto": 0, "uncertain": 0, "unlinked": 0, "manual": 0, "rejected": 0, "candidates": 0, "artwork_filled": 0}
     cand_rows: list[tuple] = []
     link_rows: list[tuple] = []
     now = local_datetime_str()
@@ -189,6 +189,11 @@ def rebuild_links(cur) -> dict[str, int]:
         key = warehouse_key(paint.get("pantone"), paint.get("artwork"))
         alias = aliases.get(key)
         if fid in manual_farby:
+            # Wstecznie: już powiązana ręcznie pozycja bez artworku dostaje
+            # artwork receptury (tylko puste pole, tylko jednoznaczny artwork).
+            rid = existing[fid].get("recipe_id")
+            if rid and fill_warehouse_artwork(cur, farba_id=fid, recipe_id=int(rid)):
+                stats["artwork_filled"] += 1
             stats["manual"] += 1
             continue
         if alias and alias.get("decision") == "rejected":
@@ -196,6 +201,15 @@ def rebuild_links(cur) -> dict[str, int]:
             stats["unlinked"] += 1
             continue
         if alias and alias.get("recipe_id"):
+            filled = fill_warehouse_artwork(cur, farba_id=fid, recipe_id=int(alias["recipe_id"]))
+            if filled:
+                paint["artwork"] = filled
+                stats["artwork_filled"] += 1
+                # Klucz aliasu podąża za uzupełnionym artworkiem pozycji.
+                cur.execute(
+                    "UPDATE recipe_aliases SET warehouse_key=?, warehouse_artwork=? WHERE warehouse_key=?",
+                    (warehouse_key(paint.get("pantone"), filled), filled, key),
+                )
             link_rows.append(_link_row(paint, int(alias["recipe_id"]), "alias", "alias z ręcznej decyzji", now))
             stats["manual"] += 1
             continue
@@ -228,9 +242,17 @@ def rebuild_links(cur) -> dict[str, int]:
         color_ok = color_code(paint.get("pantone")) == best.code and bool(best.code)
 
         if best_art == "match" and color_ok and best_score >= 80 and margin >= 10:
+            filled = fill_warehouse_artwork(cur, farba_id=fid, recipe_id=best.id)
+            if filled:
+                paint["artwork"] = filled
+                stats["artwork_filled"] += 1
             link_rows.append(_link_row(paint, best.id, "auto", "; ".join(best_reasons), now))
             stats["auto"] += 1
         elif not wh_art and best_art != "conflict" and color_ok and best_score >= 70 and margin >= 10:
+            filled = fill_warehouse_artwork(cur, farba_id=fid, recipe_id=best.id)
+            if filled:
+                paint["artwork"] = filled
+                stats["artwork_filled"] += 1
             link_rows.append(_link_row(paint, best.id, "auto_no_artwork", "bez artworku: " + "; ".join(best_reasons), now))
             stats["uncertain"] += 1
         elif best_score >= 30:
@@ -275,40 +297,43 @@ def _link_row(paint, recipe_id, origin, note, now):
 
 
 def match_counts(cur) -> dict[str, int]:
-    """Liczniki do UI: auto pewne, niepewne z sugestiami, niepowiązane, ręczne."""
+    """Liczniki do UI. Pozycje do weryfikacji fizycznej liczą się osobno
+    i nie wchodzą do kolejki niepewnych ani bez powiązania."""
     ensure_recipe_tables(cur)
-    cur.execute("SELECT COUNT(*) AS n FROM farby WHERE COALESCE(status,'') != 'zutylizowana'")
-    active = int(row_get(cur.fetchone(), "n") or 0)
+    cur.execute("SELECT id FROM farby WHERE COALESCE(status,'') != 'zutylizowana'")
+    active_ids = {int(row_get(r, "id")) for r in cur.fetchall()}
     cur.execute(
-        "SELECT link_origin, COUNT(*) AS n FROM recipe_warehouse_links l "
-        "JOIN farby f ON f.id = l.farba_id "
-        "WHERE l.status IN ('active','needs_reverification') AND COALESCE(f.status,'') != 'zutylizowana' "
-        "GROUP BY link_origin"
+        "SELECT farba_id, link_origin FROM recipe_warehouse_links "
+        "WHERE status IN ('active','needs_reverification') AND farba_id IS NOT NULL"
     )
-    by_origin = {row_get(r, "link_origin"): int(row_get(r, "n")) for r in cur.fetchall()}
-    cur.execute(
-        "SELECT COUNT(DISTINCT f.id) AS n FROM farby f "
-        "JOIN recipe_warehouse_candidates c ON c.farba_id = f.id "
-        "WHERE COALESCE(f.status,'') != 'zutylizowana' AND f.id NOT IN ("
-        "  SELECT farba_id FROM recipe_warehouse_links WHERE status IN ('active','needs_reverification') AND farba_id IS NOT NULL)"
+    links = {int(row_get(r, "farba_id")): row_get(r, "link_origin") for r in cur.fetchall()}
+    cur.execute("SELECT DISTINCT farba_id FROM recipe_warehouse_candidates")
+    cand_ids = {int(row_get(r, "farba_id")) for r in cur.fetchall()}
+    cur.execute("SELECT farba_id FROM recipe_physical_checks WHERE status='pending'")
+    physical_ids = {int(row_get(r, "farba_id")) for r in cur.fetchall()} & active_ids
+
+    auto = sum(1 for fid in active_ids if links.get(fid) == "auto")
+    manual = sum(
+        1 for fid in active_ids
+        if links.get(fid) not in (None, "auto", "auto_no_artwork")
     )
-    uncertain_no_link = int(row_get(cur.fetchone(), "n") or 0)
-    auto = by_origin.get("auto", 0)
-    uncertain = by_origin.get("auto_no_artwork", 0) + uncertain_no_link
-    manual = sum(v for k, v in by_origin.items() if k not in ("auto", "auto_no_artwork"))
-    linked = auto + by_origin.get("auto_no_artwork", 0) + manual
-    cur.execute(
-        "SELECT COUNT(*) AS n FROM recipe_physical_checks c JOIN farby f ON f.id = c.farba_id "
-        "WHERE c.status='pending' AND COALESCE(f.status,'') != 'zutylizowana'"
+    # Kolejka główna = niepewne bez oznaczonych do weryfikacji.
+    uncertain = sum(
+        1 for fid in active_ids - physical_ids
+        if links.get(fid) == "auto_no_artwork"
+        or (fid not in links and fid in cand_ids)
     )
-    physical = int(row_get(cur.fetchone(), "n") or 0)
+    unlinked = sum(
+        1 for fid in active_ids - physical_ids
+        if fid not in links and fid not in cand_ids
+    )
     return {
-        "active": active,
+        "active": len(active_ids),
         "auto": auto,
         "uncertain": uncertain,
         "manual": manual,
-        "physical": physical,
-        "unlinked": max(active - linked - uncertain_no_link, 0),
+        "physical": len(physical_ids),
+        "unlinked": unlinked,
     }
 
 
@@ -319,6 +344,9 @@ def uncertain_queue(cur, *, limit: int = 200, offset: int = 0) -> list[dict[str,
         """
         SELECT f.* FROM farby f
         WHERE COALESCE(f.status,'') != 'zutylizowana'
+          AND NOT EXISTS (
+              SELECT 1 FROM recipe_physical_checks c
+              WHERE c.farba_id = f.id AND c.status='pending')
           AND NOT EXISTS (
               SELECT 1 FROM recipe_warehouse_links l
               WHERE l.farba_id = f.id AND l.status IN ('active','needs_reverification')
@@ -388,24 +416,32 @@ def decide(cur, *, farba_id: int, recipe_id: int | None, actor: str) -> dict[str
     if not farba:
         raise ValueError("Nie znaleziono pozycji magazynowej")
     paint = row_dict_alias(farba)
-    key = warehouse_key(paint.get("pantone"), paint.get("artwork"))
+    old_key = warehouse_key(paint.get("pantone"), paint.get("artwork"))
     now = local_datetime_str()
-    cur.execute("SELECT id FROM recipe_aliases WHERE warehouse_key=?", (key,))
-    existing = cur.fetchone()
     if recipe_id:
+        # approve_link uzupełnia pusty artwork pozycji artworkiem receptury.
         result = approve_link(cur, recipe_id=recipe_id, farba_id=farba_id, actor=actor, origin="manual", reason="decyzja z kolejki niepewnych")
         decision = "linked"
+        paint = _farba_row(cur, farba_id) or paint
     else:
         try:
             unlink(cur, farba_id=farba_id, actor=actor, reason="brak receptury — decyzja z kolejki")
         except ValueError:
             pass
-        result = {"farba_id": farba_id, "recipe_id": None}
+        result = {"farba_id": farba_id, "recipe_id": None, "artwork_filled": ""}
         decision = "rejected"
+    # Klucz aliasu liczony po ewentualnym uzupełnieniu artworku, żeby
+    # przeliczenie rozpoznawało pozycję w jej nowym stanie.
+    key = warehouse_key(paint.get("pantone"), paint.get("artwork"))
+    cur.execute(
+        "SELECT id, warehouse_key FROM recipe_aliases WHERE warehouse_key IN (?, ?)",
+        (key, old_key),
+    )
+    existing = cur.fetchone()
     if existing:
         cur.execute(
-            "UPDATE recipe_aliases SET recipe_id=?, decision=?, actor=?, updated_at=? WHERE warehouse_key=?",
-            (recipe_id, decision, actor, now, key),
+            "UPDATE recipe_aliases SET warehouse_key=?, warehouse_artwork=?, recipe_id=?, decision=?, actor=?, updated_at=? WHERE id=?",
+            (key, paint.get("artwork") or "", recipe_id, decision, actor, now, row_get(existing, "id")),
         )
     else:
         cur.execute(
@@ -557,6 +593,7 @@ def bulk_decide(cur, *, pairs: list[tuple[int, int]], action: str, actor: str) -
     if action not in ("approve", "reject", "physical"):
         raise ValueError(f"Nieznana akcja zbiorcza: {action}")
     saved = 0
+    artwork_filled = 0
     skipped: list[str] = []
     seen: set[int] = set()
     for farba_id, recipe_id in pairs:
@@ -594,6 +631,72 @@ def bulk_decide(cur, *, pairs: list[tuple[int, int]], action: str, actor: str) -
             else:
                 skipped.append(f"{paint.get('pantone')}: ma już ręczną decyzję, pominięta")
             continue
-        decide(cur, farba_id=farba_id, recipe_id=recipe_id if action == "approve" else None, actor=actor)
+        result = decide(cur, farba_id=farba_id, recipe_id=recipe_id if action == "approve" else None, actor=actor)
+        if result.get("artwork_filled"):
+            artwork_filled += 1
         saved += 1
-    return {"saved": saved, "skipped": len(skipped), "reasons": skipped}
+    return {"saved": saved, "skipped": len(skipped), "reasons": skipped, "artwork_filled": artwork_filled}
+
+
+def search_recipes(cur, *, query: str, limit: int = 20) -> list[dict[str, Any]]:
+    """Mini-wyszukiwarka receptur z dyspensera do ręcznego przypisania.
+
+    Szuka po nazwie, opisie, kodzie koloru i artworku; wszystkie słowa frazy
+    muszą wystąpić. Wyniki: najpierw dokładny artwork/kolor, potem trafienia
+    w nazwie, na końcu ostatnio dozowane. Limit twardo ograniczony.
+    """
+    ensure_recipe_tables(cur)
+    q = normalize_name(query)
+    if not q:
+        return []
+    limit = max(1, min(int(limit or 20), 50))
+    tokens = q.split()
+    cur.execute(
+        "SELECT id, source_name, description, color_code, status, source_summary, "
+        "last_dispensed_at FROM recipes"
+    )
+    rows = rows_dict(cur.fetchall())
+    cur.execute("SELECT recipe_id, value FROM recipe_identifiers WHERE kind='artwork_token'")
+    arts: dict[int, list[str]] = {}
+    for row in cur.fetchall():
+        value = str(row_get(row, "value") or "").strip()
+        if value:
+            arts.setdefault(int(row_get(row, "recipe_id")), []).append(value)
+
+    scored: list[tuple[int, str, str, dict[str, Any]]] = []
+    for row in rows:
+        rid = int(row["id"])
+        artworks = sorted(set(arts.get(rid, [])) | set(artwork_tokens(row.get("source_name"), row.get("description"))))
+        name_n = normalize_name(row.get("source_name"))
+        desc_n = normalize_name(row.get("description"))
+        code = (row.get("color_code") or color_code(row.get("source_name"))).casefold()
+        haystack = " ".join([name_n, desc_n, code, " ".join(artworks)])
+        if not all(tok in haystack for tok in tokens):
+            continue
+        score = 0
+        if q in artworks:
+            score += 100
+        if q == code:
+            score += 80
+        if name_n.startswith(q):
+            score += 60
+        elif q in name_n:
+            score += 40
+        if q in desc_n:
+            score += 20
+        score += sum(5 for tok in tokens if tok in name_n)
+        scored.append((score, str(row.get("last_dispensed_at") or ""), name_n, {
+            "id": rid,
+            "name": row.get("source_name") or "",
+            "description": row.get("description") or "",
+            "color_code": code.upper(),
+            "artworks": artworks,
+            "last_dispensed_at": row.get("last_dispensed_at") or "",
+            "source_summary": row.get("source_summary") or "",
+            "status": row.get("status") or "",
+        }))
+    # Przy równej punktacji ostatnio dozowane wyżej (sortowanie stabilne).
+    scored.sort(key=lambda x: x[2])
+    scored.sort(key=lambda x: x[1], reverse=True)
+    scored.sort(key=lambda x: -x[0])
+    return [item for _, _, _, item in scored[:limit]]

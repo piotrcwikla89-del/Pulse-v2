@@ -86,7 +86,7 @@
     <div class="card shadow-sm mb-4" id="kolejka">
         <div class="card-header bg-warning">Niepowiązane i niepewne pozycje magazynu — sugestie do zatwierdzenia ({{ queue|length }}{% if match_counts.uncertain + match_counts.unlinked > queue|length %} z {{ match_counts.uncertain + match_counts.unlinked }}{% endif %})</div>
         <div class="card-body">
-            <p class="small text-muted mb-2">Zaznacz pary (pozycja + sugerowana receptura) i zatwierdź je naraz jednym przyciskiem. Zaznaczone możesz też oznaczyć do fizycznej weryfikacji przy magazynie — trafią na <a href="/admin/receptury/weryfikacja">listę wg półki</a>. Nic nie zapisuje się do kliknięcia przycisku akcji.</p>
+            <p class="small text-muted mb-2">Zaznacz pary (pozycja + sugerowana receptura) i zatwierdź je naraz jednym przyciskiem. Zaznaczone możesz też oznaczyć do fizycznej weryfikacji przy magazynie — znikną z tej kolejki i trafią tylko na <a href="/admin/receptury/weryfikacja">listę wg półki</a>, gdzie możesz też przypisać recepturę ręcznie z wyszukiwarki. Sparowane pozycje bez artworku dostają artwork receptury automatycznie. Nic nie zapisuje się do kliknięcia przycisku akcji.</p>
             <form id="bulk-form" method="post" action="/admin/receptury/decide-bulk"></form>
             <div class="d-flex flex-wrap gap-2 align-items-center mb-3 sticky-top bg-white py-2" style="top:0; z-index:5;">
                 <button type="button" id="bulk-select-all" class="btn btn-sm btn-outline-dark">Zaznacz wszystkie widoczne</button>
@@ -103,7 +103,6 @@
                 {% for p in queue %}
                     <tr>
                         <td><strong>{{ p.pantone }}</strong>
-                            {% if p.physical_check %}<span class="badge text-bg-info">do weryfikacji fizycznej</span>{% endif %}
                             {% if p.current_link %}<div class="small text-muted">obecnie: receptura #{{ p.current_link.recipe_id }} (bez artworku)</div>{% endif %}
                         </td>
                         <td>{{ p.artwork or '—' }}</td>

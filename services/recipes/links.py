@@ -6,6 +6,7 @@ import json
 from typing import Any
 
 from services.recipes.dbutil import row_get
+from services.recipes.identity import artwork_tokens
 from services.recipes.schema import ensure_recipe_tables
 from time_utils import local_datetime_str
 
@@ -20,6 +21,48 @@ def _snapshot(farba: Any) -> dict[str, Any]:
         "warehouse_waga": row_get(farba, "waga"),
         "warehouse_data": row_get(farba, "data_produkcji") or "",
     }
+
+
+def recipe_artworks(cur, recipe_id: int) -> list[str]:
+    """Artworki receptury z identyfikatorów oraz nazwy/opisu (bez duplikatów)."""
+    cur.execute("SELECT source_name, description FROM recipes WHERE id=?", (recipe_id,))
+    recipe = cur.fetchone()
+    if not recipe:
+        return []
+    found: list[str] = []
+    cur.execute(
+        "SELECT value FROM recipe_identifiers WHERE recipe_id=? AND kind='artwork_token' ORDER BY value",
+        (recipe_id,),
+    )
+    for row in cur.fetchall():
+        value = str(row_get(row, "value") or "").strip()
+        if value and value not in found:
+            found.append(value)
+    for token in artwork_tokens(row_get(recipe, "source_name"), row_get(recipe, "description")):
+        if token not in found:
+            found.append(token)
+    return found
+
+
+def fill_warehouse_artwork(cur, *, farba_id: int, recipe_id: int) -> str:
+    """Uzupełnij pusty artwork pozycji magazynowej artworkiem powiązanej receptury.
+
+    Bezpiecznie: istniejącego artworku nigdy nie nadpisuje, a przy recepturze
+    z kilkoma artworkami nie zgaduje — uzupełnia tylko, gdy receptura ma
+    dokładnie jeden artwork. Zwraca wpisany artwork albo ''.
+    """
+    cur.execute("SELECT artwork FROM farby WHERE id=?", (farba_id,))
+    farba = cur.fetchone()
+    if not farba or (row_get(farba, "artwork") or "").strip():
+        return ""
+    artworks = recipe_artworks(cur, recipe_id)
+    if len(artworks) != 1:
+        return ""
+    cur.execute(
+        "UPDATE farby SET artwork=? WHERE id=? AND COALESCE(TRIM(artwork),'')=''",
+        (artworks[0], farba_id),
+    )
+    return artworks[0] if cur.rowcount else ""
 
 
 def approve_link(
@@ -38,6 +81,11 @@ def approve_link(
     farba = cur.fetchone()
     if not recipe or not farba:
         raise ValueError("Nie znaleziono receptury albo pozycji magazynowej")
+    # Sparowana pozycja bez artworku dostaje artwork receptury (tylko puste pole).
+    artwork_filled = fill_warehouse_artwork(cur, farba_id=farba_id, recipe_id=recipe_id)
+    if artwork_filled:
+        cur.execute("SELECT * FROM farby WHERE id=?", (farba_id,))
+        farba = cur.fetchone()
     snap = _snapshot(farba)
     cur.execute(
         """
@@ -99,7 +147,12 @@ def approve_link(
             json.dumps(snap, ensure_ascii=False),
         ),
     )
-    return {"link_id": link_id, "recipe_id": recipe_id, "farba_id": farba_id}
+    return {
+        "link_id": link_id,
+        "recipe_id": recipe_id,
+        "farba_id": farba_id,
+        "artwork_filled": artwork_filled,
+    }
 
 
 def unlink(cur, *, farba_id: int, actor: str, reason: str = "") -> dict[str, Any]:

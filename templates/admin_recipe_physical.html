@@ -81,12 +81,89 @@
                     </form>
                 </div>
             </div>
-            <a class="small d-inline-block mt-2" href="/admin/receptury?q={{ p.pantone|urlencode }}">szukaj innej receptury po nazwie z etykiety</a>
+            <button type="button" class="btn btn-primary w-100 mt-3 manual-toggle" data-target="manual-{{ p.id }}">
+                <i class="fas fa-pen"></i> Przypisz ręcznie
+            </button>
+            <div id="manual-{{ p.id }}" class="manual-search mt-2" hidden>
+                <label class="form-label small mb-1" for="search-{{ p.id }}">Szukaj receptury z dyspensera — nazwa, opis, kolor albo artwork z etykiety</label>
+                <input class="form-control form-control-lg recipe-search" id="search-{{ p.id }}" type="search"
+                       placeholder="np. 1277660 albo P8143 SOUPLESSE" autocomplete="off"
+                       data-farba="{{ p.id }}" data-results="results-{{ p.id }}">
+                <div id="results-{{ p.id }}" class="d-grid gap-2 mt-2"></div>
+                <noscript><a class="small" href="/admin/receptury?q={{ p.pantone|urlencode }}">Otwórz kartotekę receptur i szukaj po nazwie z etykiety</a></noscript>
+            </div>
         </div>
     </div>
     {% else %}
     <div class="alert alert-success">Lista pusta — nic nie czeka na fizyczną weryfikację. 🎉</div>
     {% endfor %}
 </div>
+<script>
+document.querySelectorAll('.manual-toggle').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+        var panel = document.getElementById(btn.dataset.target);
+        panel.hidden = !panel.hidden;
+        if (!panel.hidden) {
+            var input = panel.querySelector('.recipe-search');
+            if (input) input.focus();
+        }
+    });
+});
+document.querySelectorAll('.recipe-search').forEach(function (input) {
+    var timer = null;
+    input.addEventListener('input', function () {
+        clearTimeout(timer);
+        var q = input.value.trim();
+        var box = document.getElementById(input.dataset.results);
+        if (q.length < 2) { box.innerHTML = ''; return; }
+        timer = setTimeout(function () {
+            box.innerHTML = '<div class="text-muted small">Szukam…</div>';
+            fetch('/api/receptury/szukaj?limit=20&q=' + encodeURIComponent(q))
+                .then(function (r) { return r.json(); })
+                .then(function (data) {
+                    box.innerHTML = '';
+                    if (!data.results || !data.results.length) {
+                        box.innerHTML = '<div class="text-muted">Brak receptury dla tej frazy w zasobach z dyspensera.</div>';
+                        return;
+                    }
+                    data.results.forEach(function (rec) {
+                        var form = document.createElement('form');
+                        form.method = 'post';
+                        form.action = '/admin/receptury/physical/assign';
+                        [['farba_id', input.dataset.farba], ['recipe_id', rec.id]].forEach(function (pair) {
+                            var hidden = document.createElement('input');
+                            hidden.type = 'hidden'; hidden.name = pair[0]; hidden.value = pair[1];
+                            form.appendChild(hidden);
+                        });
+                        var note = document.createElement('input');
+                        note.type = 'hidden'; note.name = 'note';
+                        var noteInput = document.getElementById('note-' + input.dataset.farba);
+                        note.value = noteInput ? noteInput.value : '';
+                        form.appendChild(note);
+                        var button = document.createElement('button');
+                        button.className = 'btn btn-outline-primary w-100 text-start';
+                        var title = document.createElement('strong');
+                        title.textContent = rec.name;
+                        button.appendChild(title);
+                        var meta = document.createElement('span');
+                        meta.className = 'small d-block text-muted';
+                        var parts = [];
+                        if (rec.description) parts.push(rec.description);
+                        if (rec.color_code) parts.push('kolor ' + rec.color_code);
+                        if (rec.artworks && rec.artworks.length) parts.push('artwork ' + rec.artworks.join(', '));
+                        if (rec.last_dispensed_at) parts.push('ostatnie dozowanie ' + rec.last_dispensed_at);
+                        meta.textContent = parts.join(' · ');
+                        button.appendChild(meta);
+                        form.appendChild(button);
+                        box.appendChild(form);
+                    });
+                })
+                .catch(function () {
+                    box.innerHTML = '<div class="text-danger small">Nie udało się pobrać wyników — sprawdź połączenie i spróbuj ponownie.</div>';
+                });
+        }, 300);
+    });
+});
+</script>
 </body>
 </html>

@@ -18,6 +18,7 @@ from services.recipes.automatch import (
     physical_queue,
     rebuild_links,
     resolve_physical,
+    search_recipes,
     save_physical_note,
     uncertain_queue,
     unmark_physical,
@@ -133,7 +134,10 @@ def admin_recipe_rematch(request: Request, admin=Depends(require_admin), conn=De
         conn.rollback()
         return RedirectResponse(f"/admin/receptury?error={exc}", status_code=303)
     from urllib.parse import quote
-    msg = f"Przeliczono powiązania: {stats['auto']} automatycznych, {stats['uncertain']} niepewnych, {stats['unlinked']} bez powiązania."
+    msg = (
+        f"Przeliczono powiązania: {stats['auto']} automatycznych, {stats['uncertain']} niepewnych, "
+        f"{stats['unlinked']} bez powiązania, uzupełniono artworków: {stats.get('artwork_filled', 0)}."
+    )
     return RedirectResponse(f"/admin/receptury?success={quote(msg)}#kolejka", status_code=303)
 
 
@@ -182,6 +186,8 @@ def admin_recipe_decide_bulk(
         "physical": "Oznaczono do weryfikacji fizycznej",
     }
     msg = f"{labels.get(action, 'Zapisano')}: {result['saved']}."
+    if result.get("artwork_filled"):
+        msg += f" Uzupełniono artworków w magazynie: {result['artwork_filled']}."
     if result["skipped"]:
         msg += f" Pominięto {result['skipped']}: " + "; ".join(result["reasons"][:5])
     anchor = "#kolejka"
@@ -283,6 +289,45 @@ def admin_recipe_physical_resolve(
     return RedirectResponse(
         "/admin/receptury/weryfikacja?success=Rozstrzygnięto+i+zapisano+powiązanie", status_code=303
     )
+
+
+@router.get("/api/receptury/szukaj")
+def api_recipe_search(
+    request: Request,
+    admin=Depends(require_admin),
+    conn=Depends(get_db),
+    q: str = Query(""),
+    limit: int = Query(20),
+):
+    """Mini-wyszukiwarka receptur z dyspensera (JSON) do ręcznego przypisania."""
+    cur = conn.cursor()
+    return JSONResponse({"results": search_recipes(cur, query=q, limit=limit)})
+
+
+@router.post("/admin/receptury/physical/assign")
+def admin_recipe_physical_assign(
+    request: Request,
+    admin=Depends(require_admin),
+    conn=Depends(get_db),
+    farba_id: int = Form(...),
+    recipe_id: int = Form(...),
+    note: str = Form(""),
+):
+    """Ręczne przypisanie receptury z wyszukiwarki przy weryfikacji fizycznej."""
+    cur = conn.cursor()
+    try:
+        result = resolve_physical(
+            cur, farba_id=farba_id, recipe_id=recipe_id, note=note, actor=admin["username"]
+        )
+        conn.commit()
+    except Exception as exc:  # noqa: BLE001
+        conn.rollback()
+        return RedirectResponse(f"/admin/receptury/weryfikacja?error={exc}", status_code=303)
+    msg = "Przypisano recepturę ręcznie i zapisano powiązanie"
+    if result.get("artwork_filled"):
+        msg += f"; uzupełniono artwork pozycji: {result['artwork_filled']}"
+    from urllib.parse import quote
+    return RedirectResponse(f"/admin/receptury/weryfikacja?success={quote(msg)}", status_code=303)
 
 
 @router.post("/admin/receptury/import/preview")
