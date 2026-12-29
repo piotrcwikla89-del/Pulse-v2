@@ -14,7 +14,7 @@
         <h1 class="h3"><i class="fas fa-clipboard-list"></i> Rejestr raportów</h1>
         <div>
             <a href="/kierownik" class="btn btn-outline-secondary btn-sm">Panel kierownika</a>
-            <a href="/logout" class="btn btn-outline-danger btn-sm">Wyloguj</a>
+            <form method="post" action="/logout" class="d-inline"><button type="submit" class="btn btn-outline-danger btn-sm">Wyloguj</button></form>
         </div>
     </div>
     <p class="text-muted small">Wszystkie zapisy z <strong>kontroli zadruku</strong>, <strong>raportów produkcji</strong> i <strong>raportów przewijania</strong> trafiają tutaj według daty raportu.</p>
@@ -40,7 +40,7 @@
                 <tr>
                     <td><small>{{ r.created_at|localdatetime }}</small></td>
                     <td>{{ r.machine }}</td>
-                    <td>{{ r.job_number }}{% if r.plan_id %} <small class="text-muted">#{{ r.plan_id }}</small>{% endif %}</td>
+                    <td>{{ r.job_number }}{% if r.plan_id %} <small class="text-muted">#{{ r.plan_id }}</small>{% endif %}{% if r.plan_verified == 0 %} <span class="badge bg-warning text-dark">bez planu</span>{% endif %}</td>
                     <td>{{ r.roll_no or '—' }}</td>
                     <td>{{ r.roll_meters or 0 }} / {{ r.roll_pieces or 0 }}</td>
                     <td class="small">
@@ -71,7 +71,7 @@
                     <td><small>{{ r.created_at|localdatetime }}</small></td>
                     <td>{{ r.machine }}</td>
                     <td>{{ r.shift }}</td>
-                    <td>{{ r.job_number }}{% if r.plan_id %} <small class="text-muted">#{{ r.plan_id }}</small>{% endif %}</td>
+                    <td>{{ r.job_number }}{% if r.plan_id %} <small class="text-muted">#{{ r.plan_id }}</small>{% endif %}{% if r.plan_verified == 0 %} <span class="badge bg-warning text-dark">bez planu</span>{% endif %}</td>
                     <td>{{ r.quantity }}</td>
                     <td>{{ r.ok_quantity }}</td>
                     <td>{{ r.nok_quantity }}</td>

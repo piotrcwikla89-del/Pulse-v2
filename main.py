@@ -16,10 +16,17 @@ from db_compat import get_db as _get_db_raw, is_postgres
 from helpers import get_base_path, seed_notification_settings_rows, seed_problem_categories
 from services.planner.schema import create_planner_tables
 from services.recipes.schema import create_recipe_tables
-from services.runtime_env import is_render, planner_thumbs_dir
+from services.csrf import CSRFMiddleware
+from services.runtime_env import fastapi_docs_kwargs, is_render, planner_thumbs_dir
+from services.uploads import UploadSizeLimitMiddleware
+from services.security import ensure_first_admin
+from services.security_headers import SecurityHeadersMiddleware, https_enabled, session_cookie_kwargs
+from services.warehouse_audit import ensure_audit_table
 
 # ==================== APLIKACJA ====================
-app = FastAPI()
+# P4: /docs, /redoc i openapi.json wyłączone poza trybem lokalnym/dev
+# (patrz services/runtime_env.docs_enabled).
+app = FastAPI(**fastapi_docs_kwargs())
 
 _session_secret = os.environ.get("SESSION_SECRET") or secrets.token_urlsafe(32)
 if is_render() and not os.environ.get("SESSION_SECRET"):
@@ -30,61 +37,33 @@ if is_render() and not os.environ.get("SESSION_SECRET"):
         "SESSION_SECRET nieustawiony — ustaw w Environment Render przed produkcją/demo."
     )
 
+# CSRF wewnątrz sesji: ostatnie add_middleware jest najbardziej zewnętrzne,
+# więc SessionMiddleware (dodane niżej) dekoduje cookie, zanim CSRF
+# sprawdzi token z sesji. Patrz services/csrf.py.
+app.add_middleware(CSRFMiddleware)
+# P5: cookie sesji HttpOnly (zawsze, Starlette) + SameSite=Lax +
+# Secure na Render/HTTPS — patrz services/security_headers.py.
 app.add_middleware(
     SessionMiddleware,
     secret_key=_session_secret,
-    https_only=is_render() or os.environ.get("FORCE_HTTPS", "").lower() in ("1", "true", "yes"),
-    same_site="lax",
+    **session_cookie_kwargs(),
 )
-app.mount("/static", StaticFiles(directory=os.path.join(get_base_path(), "static")), name="static")
-
-# Miniatury: plik lokalny albo blob z DB (OCR worker zapisuje do Postgres — web nie widzi jego /tmp).
-@app.get("/media/planner_thumbs/{filename:path}")
-def serve_planner_thumb(filename: str):
-    from fastapi.responses import FileResponse, Response
-
-    from services.planner.thumb_serve import find_thumb_file, hash_prefix_from_filename
-
-    name = filename.replace("\\", "/").split("/")[-1]
-    path = find_thumb_file(name)
-    if path is not None:
-        return FileResponse(path, media_type="image/png", headers={"Cache-Control": "private, max-age=86400"})
-
-    prefix = hash_prefix_from_filename(name)
-    if prefix:
-        try:
-            from db_compat import get_db
-            from services.planner.pdf_blobs import load_thumbnail_blob
-            from services.runtime_env import planner_thumbs_dir
-
-            conn = get_db()
-            try:
-                cur = conn.cursor()
-                found = load_thumbnail_blob(cur, file_hash_prefix=prefix)
-            finally:
-                conn.close()
-            if found:
-                blob, _ = found
-                # Cache lokalnie pod oczekiwaną nazwą — kolejne requesty bez DB.
-                out = planner_thumbs_dir() / name
-                try:
-                    out.parent.mkdir(parents=True, exist_ok=True)
-                    out.write_bytes(blob)
-                    return FileResponse(
-                        out,
-                        media_type="image/png",
-                        headers={"Cache-Control": "private, max-age=86400"},
-                    )
-                except OSError:
-                    return Response(content=blob, media_type="image/png", headers={"Cache-Control": "private, max-age=86400"})
-        except Exception:  # noqa: BLE001
-            pass
-    return Response(status_code=404)
-
+# P4: limit rozmiaru żądań uploadu (413) — odrzuca przed sesją/CSRF
+# i parserem multipart; limity per plik/paczkę egzekwują dodatkowo handlery.
+app.add_middleware(UploadSizeLimitMiddleware)
+# P5: nagłówki bezpieczeństwa jako warstwa najbardziej zewnętrzna, żeby
+# dostały je też odpowiedzi 413 i błędy wcześniejszych warstw.
+app.add_middleware(SecurityHeadersMiddleware, hsts=https_enabled())
 
 # ==================== ROUTERY ====================
-from routers import auth, admin, magazyn, polimery, maszyny, kierownik, notifications, przewijarki, komponenty, traceability, planista, recipes  # noqa: E402
+from routers import auth, admin, magazyn, media, polimery, maszyny, kierownik, notifications, przewijarki, komponenty, traceability, planista, recipes  # noqa: E402
 
+# P4: router miniaturek PRZED mountem /static, żeby legacy URL-e
+# /static/planner_thumbs/... trafiały do uwierzytelnionej trasy,
+# a nie do publicznego StaticFiles. include_router dokłada trasy
+# na końcu listy, więc mount trzeba przenieść za rejestrację routerów
+# — patrz mount niżej, po include_router(recipes.router).
+app.include_router(media.router)
 app.include_router(auth.router)
 app.include_router(admin.router)
 app.include_router(magazyn.router)
@@ -97,6 +76,11 @@ app.include_router(komponenty.router)
 app.include_router(traceability.router)
 app.include_router(planista.router)
 app.include_router(recipes.router)
+
+# Mount statyczny dopiero po routerach (P4: trasa
+# /static/planner_thumbs/... z routers/media.py ma pierwszeństwo
+# przed publicznym StaticFiles).
+app.mount("/static", StaticFiles(directory=os.path.join(get_base_path(), "static")), name="static")
 
 
 @app.get("/health")
@@ -137,7 +121,7 @@ def migrate_schema(cur):
     migrations = {
         "farby": [("artwork", "TEXT")],
         "operacje": [("farba_id", "INTEGER")],
-        "production_reports": [("plan_id", "INTEGER")],
+        "production_reports": [("plan_id", "INTEGER"), ("plan_verified", "INTEGER")],
         "print_control_reports": [
             ("plan_id", "INTEGER"),
             ("roll_meters", "REAL"),
@@ -146,6 +130,7 @@ def migrate_schema(cur):
             ("colors_match", "TEXT"),
             ("barcode_grade", "TEXT"),
             ("roll_no", "INTEGER"),
+            ("plan_verified", "INTEGER"),
         ],
         "production_plans": [
             ("assortment_prep_status", "TEXT"),
@@ -163,13 +148,21 @@ def migrate_schema(cur):
         for col_name, col_type in columns:
             if col_name not in existing:
                 execute(cur, "ALTER TABLE %s ADD COLUMN %s %s" % (table, col_name, col_type))
+    # P1: oznacz historyczne raporty bez planu jako niezweryfikowane.
+    for table in ("production_reports", "print_control_reports"):
+        execute(cur, "PRAGMA table_info(%s)" % (table,))
+        if "plan_verified" in {row[1] for row in cur.fetchall()}:
+            execute(
+                cur,
+                "UPDATE %s SET plan_verified = CASE WHEN plan_id IS NULL THEN 0 ELSE 1 END "
+                "WHERE plan_verified IS NULL" % (table,),
+            )
     execute(cur, """
         CREATE TABLE IF NOT EXISTS system_settings (
             key TEXT PRIMARY KEY,
             value TEXT NOT NULL
         )
     """)
-    execute(cur, "INSERT OR IGNORE INTO system_settings (key, value) VALUES (?, ?)", ("edit_password", "haslo"))
     execute(cur, """
         CREATE TABLE IF NOT EXISTS winding_reports (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -296,12 +289,13 @@ def init_db():
     cur = conn.cursor()
 
     if is_postgres():
-        from db_compat import init_postgres_schema, seed_default_users_postgres
+        from db_compat import init_postgres_schema
         init_postgres_schema(cur)
+        ensure_audit_table(cur)
         migrate_schema(cur)
         seed_notification_settings_rows(cur)
         seed_problem_categories(cur)
-        seed_default_users_postgres(cur)
+        ensure_first_admin(cur)
         create_planner_tables(cur, execute)
         create_recipe_tables(cur, execute)
         _apply_env_planner_settings(cur)
@@ -395,7 +389,8 @@ def init_db():
             notes TEXT,
             created_by TEXT NOT NULL,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            plan_id INTEGER
+            plan_id INTEGER,
+            plan_verified INTEGER
         )
     """)
     execute(cur, """
@@ -415,7 +410,8 @@ def init_db():
             dimensions_match TEXT,
             colors_match TEXT,
             barcode_grade TEXT,
-            roll_no INTEGER
+            roll_no INTEGER,
+            plan_verified INTEGER
         )
     """)
     execute(cur, """
@@ -510,21 +506,15 @@ def init_db():
             value TEXT NOT NULL
         )
     """)
-    execute(cur, "INSERT OR IGNORE INTO system_settings (key, value) VALUES (?, ?)", ("edit_password", "haslo"))
 
+    ensure_audit_table(cur)
     migrate_schema(cur)
     seed_notification_settings_rows(cur)
     seed_problem_categories(cur)
 
-    execute(cur, "SELECT 1 FROM users WHERE username=?", ("admin",))
-    if not cur.fetchone():
-        execute(cur, "INSERT INTO users (username, role, password) VALUES (?, ?, ?)", ("admin", "admin", "admin123"))
-    execute(cur, "SELECT 1 FROM users WHERE username=?", ("drukarz1",))
-    if not cur.fetchone():
-        execute(cur, "INSERT INTO users (username, role, password) VALUES (?, ?, ?)", ("drukarz1", "drukarz", "drukarz123"))
-    execute(cur, "SELECT 1 FROM users WHERE username=?", ("planista1",))
-    if not cur.fetchone():
-        execute(cur, "INSERT INTO users (username, role, password) VALUES (?, ?, ?)", ("planista1", "planista", "planista123"))
+    # Bez kont domyślnych: pierwszy admin tylko z PULSE_ADMIN_USERNAME /
+    # PULSE_ADMIN_PASSWORD i tylko przy pustej tabeli users.
+    ensure_first_admin(cur)
 
     create_planner_tables(cur, execute)
     create_recipe_tables(cur, execute)

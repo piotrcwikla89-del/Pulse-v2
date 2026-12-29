@@ -153,6 +153,31 @@ def render_traceability_pdf(context: dict, generated_by: str = "") -> bytes:
         for p in context.get("polimery") or []:
             write(f"  polimer {p.get('kolor')} · {_lub(p.get('lub'))} · {p.get('status')}", size=8)
 
+    unverified = context.get("unverified_reports") or []
+    unverified_print = context.get("unverified_print_reports") or []
+    if unverified or unverified_print:
+        write("")
+        write("Raporty bez planu (niezweryfikowane)", size=13, bold=True)
+        write(
+            "Numer zlecenia nie występował w aktywnych planach maszyny w chwili zapisu.",
+            size=8, color=(0.4, 0.4, 0.4),
+        )
+        for r in unverified[:20]:
+            write(
+                f"  produkcja · {r.get('machine')} · {r.get('job_number')} · {r.get('date')} · "
+                f"qty {r.get('quantity')} · OK {r.get('ok_quantity')} · NOK {r.get('nok_quantity')} · "
+                f"{r.get('created_by') or '—'}",
+                size=8,
+            )
+        for r in unverified_print[:40]:
+            write(
+                f"  zadruk · {r.get('machine')} · {r.get('job_number')} · {r.get('date')} · "
+                f"rolka {r.get('roll_no') or '—'} · {r.get('status')} · "
+                f"{r.get('roll_meters') or 0} m / {r.get('roll_pieces') or 0} szt. · "
+                f"{r.get('created_by') or '—'}",
+                size=8,
+            )
+
     write("")
     write("Zdarzenia (skrót)", size=11, bold=True)
     for ev in (context.get("events") or [])[:30]:

@@ -161,7 +161,7 @@ def migrate_schema_postgres(cur) -> None:
     migrations = {
         "farby": [("artwork", "TEXT")],
         "operacje": [("farba_id", "INTEGER")],
-        "production_reports": [("plan_id", "INTEGER")],
+        "production_reports": [("plan_id", "INTEGER"), ("plan_verified", "INTEGER")],
         "print_control_reports": [
             ("plan_id", "INTEGER"),
             ("roll_meters", "DOUBLE PRECISION"),
@@ -170,6 +170,7 @@ def migrate_schema_postgres(cur) -> None:
             ("colors_match", "TEXT"),
             ("barcode_grade", "TEXT"),
             ("roll_no", "INTEGER"),
+            ("plan_verified", "INTEGER"),
         ],
         "production_plans": [
             ("assortment_prep_status", "TEXT"),
@@ -194,6 +195,20 @@ def migrate_schema_postgres(cur) -> None:
         for col_name, col_type in columns:
             if col_name not in existing:
                 cur.execute('ALTER TABLE "%s" ADD COLUMN %s %s' % (table, col_name, col_type))
+    # P1: oznacz historyczne raporty bez planu jako niezweryfikowane.
+    for table in ("production_reports", "print_control_reports"):
+        cur.execute(
+            """
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = %s AND column_name = 'plan_verified'
+            """,
+            (table,),
+        )
+        if cur.fetchone():
+            cur.execute(
+                'UPDATE "%s" SET plan_verified = CASE WHEN plan_id IS NULL THEN 0 ELSE 1 END '
+                "WHERE plan_verified IS NULL" % (table,)
+            )
     # data_produkcji musi przyjąć sentinel „0” (brak daty z Excela).
     cur.execute(
         """
@@ -213,8 +228,6 @@ def migrate_schema_postgres(cur) -> None:
     )
     if not cur.fetchone():
         cur.execute("CREATE TABLE system_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
-    cur.execute("INSERT INTO system_settings (key, value) VALUES (%s, %s) ON CONFLICT (key) DO NOTHING",
-                ("edit_password", "haslo"))
     # Migracja: tabela winding_reports
     cur.execute(
         "SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='winding_reports'"
@@ -462,7 +475,8 @@ def init_postgres_schema(cur) -> None:
             notes TEXT,
             created_by TEXT NOT NULL,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            plan_id INTEGER
+            plan_id INTEGER,
+            plan_verified INTEGER
         )
         """,
         """
@@ -482,7 +496,8 @@ def init_postgres_schema(cur) -> None:
             dimensions_match TEXT,
             colors_match TEXT,
             barcode_grade TEXT,
-            roll_no INTEGER
+            roll_no INTEGER,
+            plan_verified INTEGER
         )
         """,
         """
@@ -650,21 +665,23 @@ def init_postgres_schema(cur) -> None:
             FOREIGN KEY (plan_id) REFERENCES production_plans(id)
         )
         """,
+        """
+        CREATE TABLE IF NOT EXISTS warehouse_correction_audit (
+            id SERIAL PRIMARY KEY,
+            created_at TEXT NOT NULL,
+            username TEXT NOT NULL,
+            role TEXT,
+            warehouse TEXT NOT NULL,
+            item_id INTEGER,
+            item_label TEXT,
+            field TEXT NOT NULL,
+            old_value TEXT,
+            new_value TEXT,
+            via TEXT NOT NULL DEFAULT 'rola'
+        )
+        """,
     ]
     for stmt in stmts:
         cur.execute(stmt)
 
 
-def seed_default_users_postgres(cur) -> None:
-    seeds = (
-        ("admin", "admin", "admin123"),
-        ("drukarz1", "drukarz", "drukarz123"),
-        ("planista1", "planista", "planista123"),
-    )
-    for username, role, password in seeds:
-        cur.execute("SELECT 1 FROM users WHERE username = %s", (username,))
-        if not cur.fetchone():
-            cur.execute(
-                "INSERT INTO users (username, role, password) VALUES (%s, %s, %s)",
-                (username, role, password),
-            )

@@ -32,10 +32,11 @@
         <div class="mt-2 d-flex flex-wrap gap-2">
             {% set pid = request.query_params.plan_id %}
             {% if pid %}
-            <a href="/maszyna/{{ machine|lower }}/job/{{ pid }}/problem"
-               class="btn btn-sm btn-outline-danger">
+            <form method="post" action="/maszyna/{{ machine|lower }}/job/{{ pid }}/problem" class="d-inline">
+                <button type="submit" class="btn btn-sm btn-outline-danger">
                 <i class="fas fa-exclamation-circle"></i> Zgłoś problem do kierownika
-            </a>
+                </button>
+            </form>
             <a href="/{% if user.role == 'operator_mieszalni' %}magazyn{% else %}polimery{% endif %}?assign_lub=&plan_id={{ pid }}&return_to=/maszyna/{{ machine|lower }}/plany"
                class="btn btn-sm btn-outline-warning">
                 <i class="fas fa-tools"></i> Wróć do magazynu i napraw
@@ -111,7 +112,7 @@
             {% else %}
             <a href="/maszyny" class="btn btn-outline-primary btn-sm"><i class="fas fa-arrow-left"></i> Wróć</a>
             {% endif %}
-            <a href="/logout" class="btn btn-outline-danger btn-sm"><i class="fas fa-sign-out-alt"></i> Wyloguj</a>
+            <form method="post" action="/logout" class="d-inline"><button type="submit" class="btn btn-outline-danger btn-sm"><i class="fas fa-sign-out-alt"></i> Wyloguj</button></form>
         </div>
     </div>
 

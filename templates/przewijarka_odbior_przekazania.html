@@ -17,7 +17,7 @@
         </div>
         <div class="toolbar-actions">
             <a href="/przewijarka/{{ machine|lower }}/plany" class="btn btn-outline-primary btn-sm"><i class="fas fa-arrow-left"></i> Plany</a>
-            <a href="/logout" class="btn btn-outline-danger btn-sm"><i class="fas fa-sign-out-alt"></i> Wyloguj</a>
+            <form method="post" action="/logout" class="d-inline"><button type="submit" class="btn btn-outline-danger btn-sm"><i class="fas fa-sign-out-alt"></i> Wyloguj</button></form>
         </div>
     </div>
 

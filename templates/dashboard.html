@@ -54,7 +54,7 @@
         <p class="lead">Wybierz sekcję do której chcesz przejść</p>
         <div class="mt-3">
             <span class="badge bg-primary fs-6"><i class="fas fa-user"></i> {{ user.username }} ({{ user.role }})</span>
-            <a href="/logout" class="btn btn-outline-danger btn-sm ms-3"><i class="fas fa-sign-out-alt"></i> Wyloguj</a>
+            <form method="post" action="/logout" class="d-inline"><button type="submit" class="btn btn-outline-danger btn-sm ms-3"><i class="fas fa-sign-out-alt"></i> Wyloguj</button></form>
         </div>
     </div>
 

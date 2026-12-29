@@ -5,7 +5,6 @@ import csv
 import io
 import logging
 import os
-import tempfile
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
@@ -16,7 +15,7 @@ from dependencies import get_db, require_admin
 from helpers import (
     NOTIFICATION_EVENT_LABELS,
     dodaj_operacje,
-    get_edit_password,
+    edit_password_is_set,
     render_template,
 )
 from services.planner.cleanup import clear_pdf_imports, clear_queued_plans, remove_files
@@ -29,6 +28,7 @@ from services.planner.ingest import (
 )
 from services.planner.lub_import import import_lub_wykaz_bytes, lub_import_status
 from services.planner.settings import get_planner_setting, set_planner_setting
+from services.security import hash_password, verify_password
 
 router = APIRouter(prefix="/admin")
 logger = logging.getLogger(__name__)
@@ -120,7 +120,7 @@ def admin_panel(
         "users": users,
         "shifts": shifts,
         "notification_prefs": notification_prefs,
-        "edit_password_current": get_edit_password(cur),
+        "edit_password_set": edit_password_is_set(cur),
         "user": {"username": request.session.get("username"), "role": request.session.get("role")},
         "planner_pdf_root": get_planner_setting(cur, "planner_pdf_root"),
         "planner_last_scan": get_planner_setting(cur, "planner_last_scan_at"),
@@ -271,7 +271,7 @@ def add_user(
     try:
         cur.execute(
             "INSERT INTO users (username, role, password) VALUES (?, ?, ?)",
-            (username, role, password),
+            (username, role, hash_password(password)),
         )
         conn.commit()
     except INTEGRITY_ERRORS:
@@ -321,10 +321,10 @@ def change_password(
     cur = conn.cursor()
     cur.execute("SELECT password FROM users WHERE username=? AND role='admin'", (admin["username"],))
     db_user = cur.fetchone()
-    if db_user and db_user["password"] == current_password:
+    if db_user and new_password and verify_password(current_password, db_user["password"]):
         cur.execute(
             "UPDATE users SET password=? WHERE username=? AND role='admin'",
-            (new_password, admin["username"]),
+            (hash_password(new_password), admin["username"]),
         )
         conn.commit()
     return RedirectResponse("/admin", status_code=303)
@@ -338,12 +338,12 @@ def set_edit_password(
     admin=Depends(require_admin),
     conn=Depends(get_db),
 ):
-    if new_edit_password != confirm_edit_password:
+    if not new_edit_password or new_edit_password != confirm_edit_password:
         return RedirectResponse("/admin?error=Has%C5%82a+niezgodne", status_code=303)
     cur = conn.cursor()
     cur.execute(
         "INSERT OR REPLACE INTO system_settings (key, value) VALUES ('edit_password', ?)",
-        (new_edit_password,),
+        (hash_password(new_edit_password),),
     )
     conn.commit()
     return RedirectResponse("/admin?success=Has%C5%82o+korekty+zmienione", status_code=303)
@@ -360,11 +360,30 @@ def import_farby(
 
     from urllib.parse import quote
 
-    name = (plik.filename or "").lower()
+    from services.uploads import (
+        UploadRejected,
+        collect_single_sync,
+        csv_max_bytes,
+        excel_max_bytes,
+    )
+
+    # P4: typ/rozmiar walidowane przed importem (wcześniej dowolny plik
+    # nie-Excel był traktowany jak CSV, bez limitu rozmiaru).
+    try:
+        _name, raw, ext = collect_single_sync(
+            plik,
+            label="importu farb",
+            allowed_by_ext={
+                ".xlsx": ("excel", excel_max_bytes()),
+                ".xlsm": ("excel", excel_max_bytes()),
+                ".csv": ("text", csv_max_bytes()),
+            },
+        )
+    except UploadRejected as exc:
+        return RedirectResponse(f"/admin?error={quote(str(exc))}", status_code=303)
     cur = conn.cursor()
     try:
-        raw = plik.file.read()
-        if name.endswith(".xlsx") or name.endswith(".xlsm"):
+        if ext in (".xlsx", ".xlsm"):
             from services.magazyn_import import import_magazyn_excel
 
             report = import_magazyn_excel(
@@ -395,7 +414,7 @@ def import_farby(
         from services.magazyn_import import ensure_farby_artwork_column
 
         ensure_farby_artwork_column(cur)
-        content = raw.decode("utf-8")
+        content = raw.decode("utf-8-sig")
         reader = csv.DictReader(io.StringIO(content))
         count = 0
         for row in reader:
@@ -434,8 +453,21 @@ def import_polimery(
     admin=Depends(require_admin),
     conn=Depends(get_db),
 ):
+    from urllib.parse import quote
+
+    from services.uploads import UploadRejected, collect_single_sync, csv_max_bytes
+
+    # P4: tylko CSV tekstowy do limitu rozmiaru (wcześniej dowolny plik).
     try:
-        content = plik.file.read().decode("utf-8")
+        _name, raw, _ext = collect_single_sync(
+            plik,
+            label="importu polimerów",
+            allowed_by_ext={".csv": ("text", csv_max_bytes())},
+        )
+    except UploadRejected as exc:
+        return RedirectResponse(f"/admin?error={quote(str(exc))}", status_code=303)
+    try:
+        content = raw.decode("utf-8-sig")
         reader = csv.DictReader(io.StringIO(content))
         cur = conn.cursor()
         count = 0
@@ -479,6 +511,14 @@ def admin_planner_scan(
         if _wants_json(request):
             return JSONResponse({"ok": False, "error": "Podaj folder PDF"}, status_code=400)
         return RedirectResponse("/admin?error=Podaj+folder+PDF", status_code=303)
+    # P4: nie zapisuj ani nie skanuj folderu poza katalogiem bazowym
+    # (tryb serwerowy; lokalnie dowolny folder jak dotychczas).
+    from services.runtime_env import SCAN_BLOCKED_MESSAGE, path_allowed_for_scan
+
+    if not path_allowed_for_scan(folder):
+        if _wants_json(request):
+            return JSONResponse({"ok": False, "error": SCAN_BLOCKED_MESSAGE}, status_code=400)
+        return RedirectResponse(f"/admin?error={quote(SCAN_BLOCKED_MESSAGE)}", status_code=303)
     try:
         if save_as_root in ("1", "on", "true"):
             set_planner_setting(cur, "planner_pdf_root", folder)
@@ -498,7 +538,7 @@ def admin_planner_scan(
             status_code=303,
         )
 
-    if summary.missing_root:
+    if summary.missing_root or summary.blocked_root:
         if _wants_json(request):
             return JSONResponse({"ok": False, "error": summary.as_text()}, status_code=400)
         return RedirectResponse(f"/admin?error={quote(summary.as_text())}", status_code=303)
@@ -702,46 +742,25 @@ async def admin_upload_pdfs(
 ):
     """Wgrywa PDF i odpala krótką partię OCR na tym samym webie (punkt wyjścia)."""
 
-    from pathlib import Path
     from urllib.parse import quote
 
     from services.runtime_env import planner_upload_dir
+    from services.uploads import UploadRejected, stage_pdf_uploads
 
+    # P4: cała paczka walidowana (typ/sygnatura/rozmiar/liczba) do
+    # plików tymczasowych; pod docelowe nazwy trafia dopiero komplet —
+    # odrzucenie = brak zapisu częściowego.
+    staging = planner_upload_dir()
     try:
-        staging = planner_upload_dir()
-        saved = 0
-        for upload in files:
-            name = (upload.filename or "").strip()
-            if not name.lower().endswith(".pdf"):
-                continue
-            safe = Path(name).name
-            target = staging / safe
-            first_chunk = await upload.read(1024 * 1024)
-            if not first_chunk:
-                continue
-            temporary_path = None
-            try:
-                with tempfile.NamedTemporaryFile(
-                    mode="wb",
-                    dir=staging,
-                    prefix=".pulse-upload-",
-                    suffix=".tmp",
-                    delete=False,
-                ) as output:
-                    temporary_path = Path(output.name)
-                    output.write(first_chunk)
-                    while chunk := await upload.read(1024 * 1024):
-                        output.write(chunk)
-                os.replace(temporary_path, target)
-                temporary_path = None
-            finally:
-                if temporary_path is not None:
-                    temporary_path.unlink(missing_ok=True)
-            saved += 1
-        if saved == 0:
-            if _wants_json(request):
-                return JSONResponse({"ok": False, "error": "Nie wgrano plików PDF"}, status_code=400)
-            return RedirectResponse("/admin?error=Nie+wgrano+plik%C3%B3w+PDF", status_code=303)
+        staged = await stage_pdf_uploads(files, staging)
+    except UploadRejected as exc:
+        if _wants_json(request):
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+        return RedirectResponse(f"/admin?error={quote(str(exc))}", status_code=303)
+    try:
+        for safe_name, tmp_path in staged:
+            os.replace(tmp_path, staging / safe_name)
+        saved = len(staged)
 
         cur = conn.cursor()
         set_planner_setting(cur, "planner_pdf_root", str(staging))
@@ -789,15 +808,26 @@ def import_plany(
 ):
     from urllib.parse import quote
 
-    filename = plik.filename or ""
-    if not filename.lower().endswith((".xlsx", ".xlsm")):
-        return RedirectResponse(
-            f"/admin?error={quote('Wymagany plik Excel .xlsx lub .xlsm')}",
-            status_code=303,
+    from services.uploads import (
+        UploadRejected,
+        collect_single_sync,
+        excel_max_bytes,
+    )
+
+    # P4: rozszerzenie + sygnatura Excela + limit rozmiaru przed importem.
+    try:
+        filename, content, _ext = collect_single_sync(
+            plik,
+            label="importu planów",
+            allowed_by_ext={
+                ".xlsx": ("excel", excel_max_bytes()),
+                ".xlsm": ("excel", excel_max_bytes()),
+            },
         )
+    except UploadRejected as exc:
+        return RedirectResponse(f"/admin?error={quote(str(exc))}", status_code=303)
 
     try:
-        content = plik.file.read()
         cur = conn.cursor()
         from services.planner.plan_excel import import_production_plan_bytes
 
@@ -840,11 +870,27 @@ def import_lub_wykaz(
 
     from urllib.parse import quote
 
+    from services.uploads import (
+        UploadRejected,
+        collect_single_sync,
+        excel_max_bytes,
+    )
+
+    # P4: wykaz LUB to Excel — typ/sygnatura/limit przed importem
+    # (wcześniej dowolny plik trafiał do parsera Excela).
+    try:
+        _name, content, _ext = collect_single_sync(
+            plik,
+            label="importu wykazu LUB",
+            allowed_by_ext={
+                ".xlsx": ("excel", excel_max_bytes()),
+                ".xlsm": ("excel", excel_max_bytes()),
+            },
+        )
+    except UploadRejected as exc:
+        return RedirectResponse(f"/admin?error={quote(str(exc))}", status_code=303)
     cur = conn.cursor()
     try:
-        content = plik.file.read()
-        if not content:
-            return RedirectResponse("/admin?error=Pusty+plik", status_code=303)
         report = import_lub_wykaz_bytes(
             cur,
             content,

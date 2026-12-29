@@ -27,6 +27,10 @@ def test_local_folder_scan_does_not_duplicate_pdf_into_database(tmp_path: Path, 
         )
         """
     )
+    # P4: skan dowolnego folderu na dysku to tryb lokalny offline;
+    # w trybie serwerowym obowiązuje katalog bazowy PLANNER_PDF_ROOT.
+    monkeypatch.setenv("PULSE_LOCAL_MODE", "1")
+    monkeypatch.delenv("RENDER", raising=False)
     monkeypatch.setattr(ingest, "is_postgres", lambda: False)
     monkeypatch.setattr(
         "services.planner.job_link.link_production_plans",

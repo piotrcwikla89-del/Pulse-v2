@@ -9,6 +9,8 @@ from starlette.requests import Request
 
 from dependencies import get_current_user, require_auth, get_db
 from helpers import find_pending_machine_handover, find_pending_role_shift_handover, get_base_path, render_template
+from services.csrf import rotate_csrf_token
+from services.security import hash_password, is_hashed, verify_password
 
 router = APIRouter()
 
@@ -61,11 +63,20 @@ def login(
     if username and password:
         cur.execute("SELECT * FROM users WHERE username=?", (username,))
         db_user = cur.fetchone()
-        if db_user and db_user["password"] == password:
+        if db_user and verify_password(password, db_user["password"]):
+            if not is_hashed(db_user["password"]):
+                # Migracja: stare hasło plaintext podmieniamy na hash.
+                cur.execute(
+                    "UPDATE users SET password=? WHERE username=?",
+                    (hash_password(password), db_user["username"]),
+                )
+                conn.commit()
             user = db_user
     if user:
         request.session["username"] = user["username"]
         request.session["role"] = user["role"]
+        # Nowy token CSRF po zalogowaniu — token sprzed logowania przestaje działać.
+        rotate_csrf_token(request.session)
         return RedirectResponse(_resolve_post_login_redirect(request, user, cur), status_code=303)
     else:
         cur.execute("SELECT username FROM users WHERE role != 'admin' ORDER BY username")
@@ -77,10 +88,12 @@ def login(
         return render_template("login.html", {"operators": operators, "error": "Nieprawidłowe dane logowania", "logo_url": logo_path})
 
 
-@router.get("/logout")
+@router.post("/logout")
 def logout(request: Request):
+    # Tylko POST (P2): wylogowanie zmienia stan sesji, więc podlega CSRF
+    # jak każdy formularz; linki GET w szablonach zastąpiono formularzami.
     request.session.clear()
-    return RedirectResponse("/login")
+    return RedirectResponse("/login", status_code=303)
 
 
 @router.get("/dashboard")

@@ -1,7 +1,6 @@
 """
 Router: magazyn farb — widok główny, akcje na farbach, historia, statystyki, eksport.
 """
-import csv
 import io
 from datetime import timedelta
 
@@ -9,15 +8,23 @@ from fastapi import APIRouter, Depends, Form, Query
 from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 from starlette.requests import Request
 
-from dependencies import get_db, is_ajax, require_auth
+from dependencies import forbidden_response, get_db, is_ajax, require_auth
 from helpers import (
     alert_daty,
     build_redirect_url,
     dodaj_operacje,
     filtruj_farby,
-    get_edit_password,
+    verify_edit_password,
     log_production_operation,
     render_template,
+    safe_local_path,
+)
+from services.csv_safe import SafeCsvWriter
+from services.warehouse_audit import (
+    AUDIT_VIEW_ROLES,
+    FARBY_ROLES,
+    list_recent_corrections,
+    record_correction,
 )
 from time_utils import local_date_str, local_now
 
@@ -96,9 +103,9 @@ def magazyn(
         "assign_lub": assign_lub,
         "plan_id": plan_id,
         "assign_machine": assign_machine,
-        "return_to": return_to,
+        "return_to": safe_local_path(return_to, ("/maszyna/", "/plany")),
         "assign_plan": assign_plan,
-        "can_edit": user["role"] in ("manager", "admin", "operator_mieszalni"),
+        "can_edit": user["role"] in FARBY_ROLES,
         "needs_edit_password": user["role"] == "operator_mieszalni",
     })
 
@@ -115,7 +122,9 @@ def farba_przypisz_lub(
     conn=Depends(get_db),
 ):
     """Ręczne przypisanie farby do numeru LUB — zapis w tabeli farba_lub_assignments (wiele LUB)."""
-    safe_return = return_to if return_to.startswith("/maszyna/") or return_to.startswith("/plany") else ""
+    if user["role"] not in FARBY_ROLES:
+        return forbidden_response(request, "/magazyn")
+    safe_return = safe_local_path(return_to, ("/maszyna/", "/plany"))
     cur = conn.cursor()
     cur.execute("SELECT * FROM farby WHERE id=?", (farba_id,))
     f = cur.fetchone()
@@ -127,11 +136,18 @@ def farba_przypisz_lub(
         "INSERT OR IGNORE INTO farba_lub_assignments (farba_id, lub_number, plan_id, assigned_by) VALUES (?, ?, ?, ?)",
         (farba_id, assign_lub, plan_id or None, user["username"]),
     )
+    assignment_inserted = bool(cur.rowcount)
     dodaj_operacje(
         cur, "przypisanie_lub", f["pantone"], str(f["waga"]), f["polka"],
         f"Przypisano do LUB {assign_lub} (zlecenie ID {plan_id}) przez {user['username']}",
         f["id"],
     )
+    if assignment_inserted:
+        record_correction(
+            cur, user=user, warehouse="farby", item_id=farba_id,
+            item_label=f["pantone"],
+            changes={"przypisanie_lub": ("", assign_lub)},
+        )
     log_production_operation(
         cur, "przypisanie_farby_do_lub",
         f"Farba {f['pantone']} (ID {farba_id}) przypisana do LUB {assign_lub} przez {user['username']}",
@@ -158,14 +174,13 @@ def farba_edytuj(
     conn=Depends(get_db),
 ):
     """Edycja danych farby — kierownik/admin bez hasła; operator_mieszalni z hasłem."""
-    allowed = ("manager", "admin", "operator_mieszalni")
-    if user["role"] not in allowed:
-        return RedirectResponse("/magazyn?error=brak_dostepu", status_code=303)
+    if user["role"] not in FARBY_ROLES:
+        return forbidden_response(request, "/magazyn")
     cur = conn.cursor()
     if user["role"] == "operator_mieszalni":
-        correct = get_edit_password(cur)
-        if edit_password != correct:
+        if not verify_edit_password(cur, edit_password):
             return RedirectResponse("/magazyn?error=bledne_haslo", status_code=303)
+        conn.commit()  # utrwala ewentualną migrację hasła korekty na hash
     cur.execute("SELECT * FROM farby WHERE id=?", (farba_id,))
     f = cur.fetchone()
     if not f:
@@ -174,6 +189,19 @@ def farba_edytuj(
     cur.execute(
         "UPDATE farby SET pantone=?, lub=?, artwork=?, polka=?, waga=?, data_produkcji=? WHERE id=?",
         (pantone, lub, artwork or None, polka, waga, data_val, farba_id),
+    )
+    record_correction(
+        cur, user=user, warehouse="farby", item_id=farba_id,
+        item_label=f["pantone"],
+        changes={
+            "pantone": (f["pantone"], pantone),
+            "lub": (f["lub"], lub),
+            "artwork": (f["artwork"], artwork or None),
+            "polka": (f["polka"], polka),
+            "waga": (f["waga"], waga),
+            "data_produkcji": (f["data_produkcji"], data_val),
+        },
+        via="haslo_korekty" if user["role"] == "operator_mieszalni" else "rola",
     )
     dodaj_operacje(cur, "edycja", pantone, str(waga), polka, f"Edycja przez {user['username']}", farba_id)
     conn.commit()
@@ -192,7 +220,15 @@ def farba_usun_lub(
     if user["role"] not in ("manager", "admin"):
         return RedirectResponse("/magazyn?error=brak_dostepu", status_code=303)
     cur = conn.cursor()
+    cur.execute("SELECT pantone FROM farby WHERE id=?", (farba_id,))
+    row = cur.fetchone()
     cur.execute("DELETE FROM farba_lub_assignments WHERE farba_id=? AND lub_number=?", (farba_id, lub_number))
+    if cur.rowcount:
+        record_correction(
+            cur, user=user, warehouse="farby", item_id=farba_id,
+            item_label=row["pantone"] if row else str(farba_id),
+            changes={"przypisanie_lub": (lub_number, "")},
+        )
     conn.commit()
     return RedirectResponse("/magazyn?success=usunieto_lub", status_code=303)
 
@@ -209,6 +245,8 @@ def dodaj_farba(
     user=Depends(require_auth),
     conn=Depends(get_db),
 ):
+    if user["role"] not in FARBY_ROLES:
+        return forbidden_response(request, "/magazyn")
     cur = conn.cursor()
     data_val = (data_produkcji or "").strip() or "0"
     cur.execute(
@@ -229,6 +267,8 @@ def pobierz(
     user=Depends(require_auth),
     conn=Depends(get_db),
 ):
+    if user["role"] not in FARBY_ROLES:
+        return forbidden_response(request, "/magazyn")
     cur = conn.cursor()
     cur.execute("SELECT * FROM farby WHERE id=?", (id,))
     f = cur.fetchone()
@@ -260,6 +300,8 @@ def zwrot(
     user=Depends(require_auth),
     conn=Depends(get_db),
 ):
+    if user["role"] not in FARBY_ROLES:
+        return forbidden_response(request, "/magazyn")
     cur = conn.cursor()
     cur.execute("SELECT * FROM farby WHERE id=?", (id,))
     f = cur.fetchone()
@@ -287,6 +329,8 @@ def utylizacja(
     user=Depends(require_auth),
     conn=Depends(get_db),
 ):
+    if user["role"] not in FARBY_ROLES:
+        return forbidden_response(request, "/magazyn")
     cur = conn.cursor()
     cur.execute("SELECT * FROM farby WHERE id=?", (id,))
     f = cur.fetchone()
@@ -311,6 +355,8 @@ def przywroc(
     user=Depends(require_auth),
     conn=Depends(get_db),
 ):
+    if user["role"] not in FARBY_ROLES:
+        return forbidden_response(request, "/magazyn")
     cur = conn.cursor()
     try:
         cur.execute("SELECT * FROM farby WHERE id=?", (id,))
@@ -351,6 +397,8 @@ def pobierz_wszystkie(
     user=Depends(require_auth),
     conn=Depends(get_db),
 ):
+    if user["role"] not in FARBY_ROLES:
+        return forbidden_response(request, "/magazyn")
     cur = conn.cursor()
     cur.execute("SELECT * FROM farby")
     dane = cur.fetchall()
@@ -452,7 +500,7 @@ def historia(request: Request, user=Depends(require_auth), conn=Depends(get_db))
 
 @router.get("/statystyki")
 def statystyki(request: Request, user=Depends(require_auth), conn=Depends(get_db)):
-    if user["role"] not in ("manager", "admin", "operator_mieszalni"):
+    if user["role"] not in FARBY_ROLES:
         return RedirectResponse("/dashboard", status_code=303)
     return RedirectResponse("/magazyn/dashboard", status_code=303)
 
@@ -461,7 +509,7 @@ def statystyki(request: Request, user=Depends(require_auth), conn=Depends(get_db
 def magazyn_dashboard_view(request: Request, user=Depends(require_auth), conn=Depends(get_db)):
     """Dashboard magazynu farb — odpowiednik arkusza Dashboard z Excela."""
 
-    if user["role"] not in ("manager", "admin", "operator_mieszalni"):
+    if user["role"] not in FARBY_ROLES:
         return RedirectResponse("/dashboard", status_code=303)
     cur = conn.cursor()
     from services.magazyn_dashboard import (
@@ -634,6 +682,8 @@ def export_raport_utylizacji(
     user=Depends(require_auth),
     conn=Depends(get_db),
 ):
+    if user["role"] not in FARBY_ROLES:
+        return forbidden_response()
     cur = conn.cursor()
     if od and do:
         cur.execute("""
@@ -654,7 +704,7 @@ def export_raport_utylizacji(
         """, (od_dom, do_dom))
     rows = cur.fetchall()
     output = io.StringIO()
-    writer = csv.writer(output)
+    writer = SafeCsvWriter(output)
     writer.writerow(["Data", "Farba", "Ilość (kg)", "Powód"])
     for row in rows:
         writer.writerow([row["data"], row["farba"], row["ilosc"], row["uwagi"]])
@@ -667,6 +717,8 @@ def export_raport_utylizacji(
 @router.get("/magazyn/export")
 def export_magazyn_csv(user=Depends(require_auth), conn=Depends(get_db)):
     """Eksport całego stanu magazynu farb (pozycje, nie historia operacji)."""
+    if user["role"] not in FARBY_ROLES:
+        return forbidden_response()
     from services.magazyn_export import build_magazyn_csv
 
     content = build_magazyn_csv(conn.cursor())
@@ -680,14 +732,30 @@ def export_magazyn_csv(user=Depends(require_auth), conn=Depends(get_db)):
 
 @router.get("/export")
 def export_csv(user=Depends(require_auth), conn=Depends(get_db)):
+    if user["role"] not in FARBY_ROLES:
+        return forbidden_response()
     cur = conn.cursor()
     cur.execute("SELECT * FROM operacje")
     output = io.StringIO()
-    writer = csv.writer(output)
+    writer = SafeCsvWriter(output)
     writer.writerow(["data", "typ", "farba", "ilosc", "polka", "uwagi"])
     for row in cur.fetchall():
         writer.writerow([row["data"], row["typ"], row["farba"], row["ilosc"], row["polka"], row["uwagi"]])
     output.seek(0)
     return StreamingResponse(output, media_type="text/csv", headers={
         "Content-Disposition": "attachment; filename=logi.csv"
+    })
+
+
+@router.get("/magazyn/audit-korekt")
+def magazyn_audit_korekt(request: Request, user=Depends(require_auth), conn=Depends(get_db)):
+    """P3: ostatnie korekty magazynowe (kto/kiedy/co) — admin/manager."""
+    if user["role"] not in AUDIT_VIEW_ROLES:
+        return forbidden_response()
+    cur = conn.cursor()
+    korekty = list_recent_corrections(cur, limit=200)
+    conn.commit()  # utrwala ewentualne utworzenie tabeli audytu
+    return render_template("magazyn_audit_korekt.html", {
+        "korekty": korekty,
+        "user": {"username": user["username"], "role": user["role"]},
     })

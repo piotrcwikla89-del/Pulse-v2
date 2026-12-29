@@ -185,7 +185,7 @@ def przewijarka_job(
 
 # ==================== WEZWANIE KIEROWNIKA ====================
 
-@router.get("/przewijarka/{machine}/job/{plan_id}/call-manager")
+@router.post("/przewijarka/{machine}/job/{plan_id}/call-manager")
 def przewijarka_call_manager(
     machine: str,
     plan_id: int,
@@ -288,7 +288,7 @@ def submit_winding_report(
 
 # ==================== START / ZAKOŃCZENIE ====================
 
-@router.get("/przewijarka/{machine}/job/{plan_id}/start")
+@router.post("/przewijarka/{machine}/job/{plan_id}/start")
 def przewijarka_job_start(
     machine: str,
     plan_id: int,
@@ -324,7 +324,7 @@ def przewijarka_job_start(
     )
 
 
-@router.get("/przewijarka/{machine}/job/{plan_id}/complete")
+@router.post("/przewijarka/{machine}/job/{plan_id}/complete")
 def przewijarka_job_complete(
     machine: str,
     plan_id: int,

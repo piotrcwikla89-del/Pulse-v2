@@ -7,7 +7,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from starlette.requests import Request
 
 from dependencies import get_db, require_admin, require_auth
-from helpers import render_template
+from helpers import render_template, safe_local_path
 from services.recipes.dbutil import json_safe
 from services.recipes.automatch import (
     bulk_decide,
@@ -101,11 +101,34 @@ async def admin_recipe_import_v2(
     pliki: list[UploadFile] = File(...),
 ):
     """Import v2: dowolny plik dyspensera, od razu, bez preview. Po imporcie auto-matching."""
-    files = []
-    for item in pliki:
-        raw = await item.read()
-        if raw:
-            files.append((item.filename or "upload.bin", raw))
+    # P4: limity rozmiaru/liczby i walidacja typu całej paczki przed
+    # importem — odrzucenie = brak zapisu częściowego. Rozszerzenia
+    # eksportów dyspensera (.txt/.asc/.csv/.mod/bez rozszerzenia);
+    # właściwy typ i tak wykrywa parser ze struktury pliku.
+    from urllib.parse import quote as _quote
+
+    from services.uploads import (
+        RECIPE_MAX_FILES,
+        RECIPE_MAX_TOTAL_BYTES,
+        UploadRejected,
+        collect_uploads,
+        recipe_max_bytes,
+    )
+
+    try:
+        files = await collect_uploads(
+            pliki,
+            label="importu receptur",
+            allowed_exts={".txt", ".asc", ".csv", ".mod", ""},
+            kind="text",
+            max_file_bytes=recipe_max_bytes(),
+            max_files=RECIPE_MAX_FILES,
+            max_total_bytes=RECIPE_MAX_TOTAL_BYTES,
+        )
+    except UploadRejected as exc:
+        return RedirectResponse(
+            f"/admin/receptury?error={_quote(str(exc))}", status_code=303
+        )
     cur = conn.cursor()
     try:
         summary = import_files(cur, files, actor=admin["username"])
@@ -346,10 +369,31 @@ async def admin_recipe_import_preview(
     conn=Depends(get_db),
     pliki: list[UploadFile] = File(...),
 ):
-    files = []
-    for item in pliki:
-        raw = await item.read()
-        files.append((item.filename or "upload.bin", raw))
+    # P4: te same limity/walidacja co import v2, przed zapisem preview.
+    from urllib.parse import quote as _quote
+
+    from services.uploads import (
+        RECIPE_MAX_FILES,
+        RECIPE_MAX_TOTAL_BYTES,
+        UploadRejected,
+        collect_uploads,
+        recipe_max_bytes,
+    )
+
+    try:
+        files = await collect_uploads(
+            pliki,
+            label="importu receptur",
+            allowed_exts={".txt", ".asc", ".csv", ".mod", ""},
+            kind="text",
+            max_file_bytes=recipe_max_bytes(),
+            max_files=RECIPE_MAX_FILES,
+            max_total_bytes=RECIPE_MAX_TOTAL_BYTES,
+        )
+    except UploadRejected as exc:
+        return RedirectResponse(
+            f"/admin/receptury?error={_quote(str(exc))}", status_code=303
+        )
     cur = conn.cursor()
     try:
         summary = create_preview(cur, files, created_by=admin["username"])
@@ -548,10 +592,11 @@ def admin_recipe_link(
         conn.commit()
     except Exception as exc:  # noqa: BLE001
         conn.rollback()
-        target = return_to or f"/admin/receptury/{recipe_id}"
+        target = safe_local_path(return_to) or f"/admin/receptury/{recipe_id}"
         return RedirectResponse(f"{target}?error={exc}", status_code=303)
-    if return_to.startswith("/"):
-        return RedirectResponse(return_to, status_code=303)
+    safe_return = safe_local_path(return_to)
+    if safe_return:
+        return RedirectResponse(safe_return, status_code=303)
     return RedirectResponse(f"/admin/receptury/{recipe_id}", status_code=303)
 
 
@@ -570,10 +615,11 @@ def admin_recipe_unlink(
         conn.commit()
     except Exception as exc:  # noqa: BLE001
         conn.rollback()
-        target = return_to or "/admin/receptury"
+        target = safe_local_path(return_to) or "/admin/receptury"
         return RedirectResponse(f"{target}?error={exc}", status_code=303)
-    if return_to.startswith("/"):
-        return RedirectResponse(return_to, status_code=303)
+    safe_return = safe_local_path(return_to)
+    if safe_return:
+        return RedirectResponse(safe_return, status_code=303)
     return RedirectResponse("/admin/receptury", status_code=303)
 
 

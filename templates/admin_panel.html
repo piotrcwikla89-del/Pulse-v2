@@ -20,7 +20,7 @@
         <div>
             <span class="me-3"><i class="fas fa-user"></i> {{ user.username }} ({{ user.role }})</span>
             <a href="/magazyn" class="btn btn-secondary"><i class="fas fa-arrow-left"></i> Powrót</a>
-            <a href="/logout" class="btn btn-outline-danger btn-sm"><i class="fas fa-sign-out-alt"></i> Wyloguj</a>
+            <form method="post" action="/logout" class="d-inline"><button type="submit" class="btn btn-outline-danger btn-sm"><i class="fas fa-sign-out-alt"></i> Wyloguj</button></form>
         </div>
     </div>
 
@@ -147,7 +147,7 @@
     <div class="card shadow-sm mb-4">
         <div class="card-header bg-warning text-dark"><i class="fas fa-lock"></i> Hasło korekty magazynów</div>
         <div class="card-body">
-            <p class="text-muted small mb-3">Hasło wymagane od <strong>operatora mieszalni</strong> i <strong>prepress</strong> przy edycji pozycji w magazynach. Aktualnie: <code>{{ edit_password_current }}</code></p>
+            <p class="text-muted small mb-3">Hasło wymagane od <strong>operatora mieszalni</strong> i <strong>prepress</strong> przy edycji pozycji w magazynach. {% if edit_password_set %}Hasło jest ustawione — ze względów bezpieczeństwa nie jest wyświetlane; poniżej możesz je zmienić.{% else %}<strong>Hasło nie jest ustawione</strong> — korekta operatora mieszalni i prepress jest niedostępna, dopóki go nie ustawisz poniżej.{% endif %}</p>
             <form method="post" action="/admin/set-edit-password" class="row g-3">
                 <div class="col-md-4">
                     <input type="password" name="new_edit_password" class="form-control" placeholder="Nowe hasło korekty" required>
@@ -455,7 +455,7 @@
                                 {% if u.role != 'admin' %}
                                 <form method="post" action="/admin/delete_user" style="display:inline;">
                                     <input type="hidden" name="user_id" value="{{ u.id }}">
-                                    <button type="submit" class="btn btn-sm btn-danger" onclick="return confirm('Usunąć użytkownika {{ u.username }}?')"><i class="fas fa-trash"></i> Usuń</button>
+                                    <button type="submit" class="btn btn-sm btn-danger" onclick='return confirm({{ ('Usunąć użytkownika ' ~ u.username ~ '?')|tojson }})'><i class="fas fa-trash"></i> Usuń</button>
                                 </form>
                                 {% endif %}
                             </td>

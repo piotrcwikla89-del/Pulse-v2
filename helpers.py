@@ -16,6 +16,7 @@ from markupsafe import Markup
 from starlette.requests import Request
 
 from db_compat import is_postgres
+from services.security import hash_password, is_hashed, verify_password
 from time_utils import format_local_datetime, local_datetime_str, local_now, local_today, utc_now_db_string
 
 # ==================== ŚCIEŻKI ====================
@@ -65,7 +66,28 @@ def init_jinja_env() -> None:
             raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
 
         def _tojson(value):
-            return Markup(json.dumps(value, ensure_ascii=False, default=_json_default))
+            # P5 (XSS): goły json.dumps w Markup pozwalał danym użytkownika
+            # wyjść z kontekstu — "</script>" zamykał blok <script>
+            # z wykresami, a apostrof kończył atrybut data-...='...'
+            # w planiście. Escapujemy znaki groźne w HTML/JS jako \uXXXX:
+            # JSON.parse i literał JS odczytują je z powrotem bez zmian,
+            # a parser HTML nie widzi ani tagu, ani końca atrybutu
+            # (także w onclick='confirm({{ ...|tojson }})').
+            encoded = json.dumps(value, ensure_ascii=False, default=_json_default)
+            # \" wewnątrz stringa JSON kończy atrybut HTML "..." (parser
+            # HTML nie zna escapowania backslashem) — zamieniamy na \u0022,
+            # które JSON/JS odczytują jako ten sam znak.
+            encoded = encoded.replace('\\"', "\\u0022")
+            for char, escape in (
+                ("<", "\\u003c"),
+                (">", "\\u003e"),
+                ("&", "\\u0026"),
+                ("'", "\\u0027"),
+                ("\u2028", "\\u2028"),
+                ("\u2029", "\\u2029"),
+            ):
+                encoded = encoded.replace(char, escape)
+            return Markup(encoded)
 
         env.filters["tojson"] = _tojson
 
@@ -183,6 +205,27 @@ def build_redirect_url(request: Request, extra_params: dict | None = None) -> st
     params = {k: v for k, v in params.items() if v}
     query = urlencode(params)
     return f"/magazyn?{query}" if query else "/magazyn"
+
+
+def safe_local_path(value, prefixes: tuple[str, ...] | None = None) -> str:
+    """P5: bezpieczny cel przekierowania/linku ``return_to`` z parametru.
+
+    Zwraca ``value`` tylko, gdy jest ścieżką lokalną aplikacji; inaczej "".
+    Odrzuca m.in. ``javascript:...`` (XSS po kliknięciu w href),
+    ``//evil.example`` i ``/\\evil.example`` (open redirect — przeglądarka
+    traktuje je jak adres zewnętrzny) oraz znaki sterujące (CRLF w nagłówku
+    Location). ``prefixes`` dodatkowo zawęża dozwolone początki ścieżki
+    (magazyn/polimery wracają tylko do planów maszyn).
+    """
+    if not isinstance(value, str) or not value:
+        return ""
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value):
+        return ""
+    if not value.startswith("/") or value.startswith(("//", "/\\")):
+        return ""
+    if prefixes is not None and not value.startswith(prefixes):
+        return ""
+    return value
 
 
 # ==================== FILTROWANIE FARB ====================
@@ -304,14 +347,44 @@ def seed_problem_categories(cur):
         )
 
 
-def get_edit_password(cur) -> str:
-    """Zwraca aktualne hasło edycji z system_settings (domyślnie 'haslo')."""
+def get_edit_password(cur) -> str | None:
+    """Zwraca zapisaną wartość hasła korekty (hash albo stary plaintext).
+
+    Brak wiersza = hasło nieustawione (None). Nie ma żadnej wartości
+    domyślnej w kodzie — korekta operatora mieszalni/prepress jest wtedy
+    niedostępna, dopóki admin nie ustawi hasła w panelu.
+    """
     try:
         cur.execute("SELECT value FROM system_settings WHERE key='edit_password'")
         row = cur.fetchone()
-        return row["value"] if row else "haslo"
     except Exception:
-        return "haslo"
+        return None
+    if not row:
+        return None
+    value = row["value"] if hasattr(row, "keys") else row[0]
+    return value or None
+
+
+def edit_password_is_set(cur) -> bool:
+    """Czy hasło korekty jest ustawione (bez ujawniania jego wartości)."""
+    return bool(get_edit_password(cur))
+
+
+def verify_edit_password(cur, candidate: str) -> bool:
+    """Sprawdza hasło korekty; stary plaintext migruje na hash przy użyciu.
+
+    Migracja zapisuje się w bieżącej transakcji — wywołujący powinien ją
+    zatwierdzić (commit), także gdy dalsza operacja się nie powiedzie.
+    """
+    stored = get_edit_password(cur)
+    if not stored or not verify_password(candidate, stored):
+        return False
+    if not is_hashed(stored):
+        cur.execute(
+            "INSERT OR REPLACE INTO system_settings (key, value) VALUES ('edit_password', ?)",
+            (hash_password(candidate),),
+        )
+    return True
 
 
 # ==================== MASZYNY / PLANY ====================
@@ -564,6 +637,30 @@ def has_pending_role_handover(cur, role: str) -> bool:
         (role,),
     )
     return cur.fetchone() is not None
+
+
+def validate_report_quantities(quantity, ok_quantity, nok_quantity) -> str | None:
+    """Integralność raportu produkcji: ilości całkowite (szt.), nieujemne,
+    a OK + NOT OK musi równać się ilości całkowitej.
+
+    Zwraca komunikat błędu po polsku albo None, gdy ilości są spójne.
+    Nie ma osobnego pola odpadu/braku, więc suma celowo niezgodna nie ma
+    legalnego przypadku w modelu danych — taki raport jest odrzucany.
+    """
+    try:
+        total = int(quantity)
+        ok = int(ok_quantity)
+        nok = int(nok_quantity)
+    except (TypeError, ValueError):
+        return "Ilości muszą być liczbami całkowitymi."
+    if total < 0 or ok < 0 or nok < 0:
+        return "Ilości nie mogą być ujemne."
+    if ok + nok != total:
+        return (
+            f"Ilości się nie zgadzają: OK ({ok}) + NOT OK ({nok}) = {ok + nok}, "
+            f"a ilość całkowita to {total}. Popraw ilości — raport nie został zapisany."
+        )
+    return None
 
 
 def resolve_plan_id_for_job(cur, machine: str, job_number: str):
