@@ -5,15 +5,16 @@ from fastapi import APIRouter, Depends, Form, Query
 from fastapi.responses import RedirectResponse
 from starlette.requests import Request
 
-from dependencies import get_db, require_auth
+from dependencies import forbidden_response, get_db, require_auth
 from helpers import render_template
 from db_compat import is_postgres
+from services.warehouse_audit import FARBY_ROLES, record_correction
 
 router = APIRouter()
 
 
 def _can_manage_components(user: dict) -> bool:
-    return user.get("role") in ("operator_mieszalni", "manager", "admin")
+    return user.get("role") in FARBY_ROLES
 
 
 def _can_edit_components(user: dict) -> bool:
@@ -239,7 +240,7 @@ def komponenty_dodaj(
     conn=Depends(get_db),
 ):
     if not _can_edit_components(user):
-        return RedirectResponse("/komponenty?error=brak_dostepu", status_code=303)
+        return forbidden_response(request, "/komponenty")
     cur = conn.cursor()
     _ensure_table(cur)
     cur.execute(
@@ -268,17 +269,35 @@ def komponenty_edytuj(
     conn=Depends(get_db),
 ):
     if not _can_edit_components(user):
-        return RedirectResponse("/komponenty?error=brak_dostepu", status_code=303)
+        return forbidden_response(request, "/komponenty")
     cur = conn.cursor()
     _ensure_table(cur)
+    cur.execute("SELECT * FROM komponenty WHERE id=?", (component_id,))
+    old = cur.fetchone()
+    new_values = {
+        "kod": kod.strip(),
+        "nazwa": nazwa.strip(),
+        "kategoria": _normalize_component_category(kategoria),
+        "ilosc": ilosc,
+        "jednostka": jednostka.strip() or "szt.",
+        "lokalizacja": lokalizacja.strip(),
+        "uwagi": uwagi.strip(),
+    }
     cur.execute(
         """
         UPDATE komponenty
         SET kod=?, nazwa=?, kategoria=?, ilosc=?, jednostka=?, lokalizacja=?, uwagi=?, updated_at=CURRENT_TIMESTAMP
         WHERE id=?
         """,
-        (kod.strip(), nazwa.strip(), _normalize_component_category(kategoria), ilosc, jednostka.strip() or "szt.", lokalizacja.strip(), uwagi.strip(), component_id),
+        (new_values["kod"], new_values["nazwa"], new_values["kategoria"], new_values["ilosc"],
+         new_values["jednostka"], new_values["lokalizacja"], new_values["uwagi"], component_id),
     )
+    if old:
+        record_correction(
+            cur, user=user, warehouse="komponenty", item_id=component_id,
+            item_label=old["kod"],
+            changes={field: (old[field], value) for field, value in new_values.items()},
+        )
     conn.commit()
     return RedirectResponse("/komponenty?success=zaktualizowano", status_code=303)
 
@@ -292,7 +311,7 @@ def komponenty_pobierz(
     conn=Depends(get_db),
 ):
     if not _can_manage_components(user):
-        return RedirectResponse("/komponenty?error=brak_dostepu", status_code=303)
+        return forbidden_response(request, "/komponenty")
     cur = conn.cursor()
     _ensure_table(cur)
     cur.execute("SELECT ilosc, status FROM komponenty WHERE id=?", (component_id,))
@@ -319,7 +338,7 @@ def komponenty_zwrot(
     conn=Depends(get_db),
 ):
     if not _can_manage_components(user):
-        return RedirectResponse("/komponenty?error=brak_dostepu", status_code=303)
+        return forbidden_response(request, "/komponenty")
     cur = conn.cursor()
     _ensure_table(cur)
     cur.execute("SELECT ilosc FROM komponenty WHERE id=?", (component_id,))
@@ -342,10 +361,10 @@ def komponenty_migracja(
     conn=Depends(get_db),
 ):
     if not _can_edit_components(user):
-        return RedirectResponse("/komponenty?error=brak_dostepu", status_code=303)
+        return forbidden_response(request, "/komponenty")
     cur = conn.cursor()
     _ensure_table(cur)
-    cur.execute("SELECT id, nazwa, kategoria FROM komponenty")
+    cur.execute("SELECT id, kod, nazwa, kategoria FROM komponenty")
     migrated = 0
     for row in cur.fetchall():
         new_category = _normalize_component_category(row["kategoria"])
@@ -353,6 +372,11 @@ def komponenty_migracja(
             cur.execute(
                 "UPDATE komponenty SET kategoria=?, updated_at=CURRENT_TIMESTAMP WHERE id=?",
                 (new_category, row["id"]),
+            )
+            record_correction(
+                cur, user=user, warehouse="komponenty", item_id=row["id"],
+                item_label=row["kod"],
+                changes={"kategoria": (row["kategoria"], new_category)},
             )
             migrated += 1
     conn.commit()

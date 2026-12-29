@@ -498,7 +498,7 @@
             {% if user.role in ['admin', 'manager'] %}
             <a href="/dashboard" class="btn btn-outline-secondary btn-sm">Dashboard</a>
             {% endif %}
-            <a href="/logout" class="btn btn-outline-danger btn-sm">Wyloguj</a>
+            <form method="post" action="/logout" class="d-inline"><button type="submit" class="btn btn-outline-danger btn-sm">Wyloguj</button></form>
         </div>
     </header>
 

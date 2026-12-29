@@ -19,11 +19,16 @@ class ScanSummary:
     new_pending: int = 0
     unchanged: int = 0
     missing_root: bool = False
+    blocked_root: bool = False
     errors: int = 0
     processed: int = 0
     failed: int = 0
 
     def as_text(self) -> str:
+        if self.blocked_root:
+            from services.runtime_env import SCAN_BLOCKED_MESSAGE
+
+            return SCAN_BLOCKED_MESSAGE
         if self.missing_root:
             return "Brak folderu PDF lub ścieżka niedostępna"
         return (
@@ -116,6 +121,16 @@ def scan_pdf_folder(
 
     summary = ScanSummary()
     folder = normalize_folder_path(root or get_planner_setting(cur, "planner_pdf_root") or "")
+    # P4: w trybie serwerowym skan tylko wewnątrz katalogu bazowego
+    # (PLANNER_PDF_ROOT / uploady) — także gdy ścieżka pochodzi ze
+    # starszego ustawienia w bazie. Tryb lokalny: dowolny folder.
+    from services.runtime_env import path_allowed_for_scan
+
+    if folder and not path_allowed_for_scan(folder):
+        summary.blocked_root = True
+        set_planner_setting(cur, "planner_last_scan_at", _now_iso())
+        set_planner_setting(cur, "planner_last_scan_summary", summary.as_text())
+        return summary
     if not folder or not os.path.isdir(folder):
         summary.missing_root = True
         set_planner_setting(cur, "planner_last_scan_at", _now_iso())
@@ -127,9 +142,21 @@ def scan_pdf_folder(
 
     root_path = Path(folder)
     store_blobs = is_postgres()
+    from services.runtime_env import is_local_mode
+
+    resolved_root = root_path.resolve()
     for path in sorted(root_path.rglob("*.pdf")):
         if not path.is_file():
             continue
+        # P4: symlink wewnątrz bazy nie może wyprowadzić skanu poza nią
+        # (tryb serwerowy; lokalnie zachowanie jak dotychczas).
+        if not is_local_mode():
+            try:
+                resolved = path.resolve()
+            except OSError:
+                continue
+            if resolved != resolved_root and resolved_root not in resolved.parents:
+                continue
         summary.scanned += 1
         file_path = str(path.resolve())
         mtime, size = _safe_stat(path)

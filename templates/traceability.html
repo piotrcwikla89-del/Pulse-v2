@@ -46,7 +46,7 @@
             </a>
             {% endif %}
             <a href="/dashboard" class="btn btn-outline-primary btn-sm"><i class="fas fa-home"></i> Dashboard</a>
-            <a href="/logout" class="btn btn-outline-danger btn-sm"><i class="fas fa-sign-out-alt"></i> Wyloguj</a>
+            <form method="post" action="/logout" class="d-inline"><button type="submit" class="btn btn-outline-danger btn-sm"><i class="fas fa-sign-out-alt"></i> Wyloguj</button></form>
         </div>
     </div>
 
@@ -78,7 +78,7 @@
                 <span class="trace-chip">Artwork {{ context.keys.artwork_number }}</span>
                 {% endif %}
                 <span class="trace-chip">{{ context.plans_count }} zleceń w historii</span>
-                {% if context.plans %}
+                {% if context.plans or context.unverified_reports or context.unverified_print_reports %}
                 <a class="btn btn-sm btn-outline-success"
                    href="/traceability/pdf?query={{ context.query|urlencode }}{% if context.plan_id %}&plan_id={{ context.plan_id }}{% endif %}">
                     <i class="fas fa-file-pdf"></i> Generuj PDF
@@ -123,7 +123,32 @@
     </div>
     {% endif %}
 
-    {% if context.query and not context.plans %}
+    {% if context.query and (context.unverified_reports or context.unverified_print_reports) %}
+    <div class="card shadow-sm mb-4 border-warning">
+        <div class="card-header bg-warning text-dark">
+            <i class="fas fa-triangle-exclamation"></i> Raporty bez planu (niezweryfikowane)
+        </div>
+        <div class="card-body">
+            <p class="small text-muted">Numer zlecenia nie występował w aktywnych planach maszyny w chwili zapisu raportu. Raporty istnieją i wchodzą do statystyk, ale nie są powiązane z żadnym planem.</p>
+            {% for report in context.unverified_reports %}
+            <div class="border rounded p-2 mb-2">
+                <strong>{{ report.job_number }}</strong> <span class="badge bg-warning text-dark">bez planu</span>
+                <div class="small">{{ report.machine }} · {{ report.date }} · zmiana {{ report.shift }} · OK {{ report.ok_quantity }} · NOK {{ report.nok_quantity }} · qty {{ report.quantity }} · {{ report.created_by }}</div>
+                {% if report.notes %}<div class="small text-muted">{{ report.notes }}</div>{% endif %}
+            </div>
+            {% endfor %}
+            {% for report in context.unverified_print_reports %}
+            <div class="border rounded p-2 mb-2">
+                <strong>Kontrola zadruku · {{ report.job_number }}</strong> <span class="badge bg-warning text-dark">bez planu</span>
+                <div class="small">{{ report.machine }} · {{ report.date }} · rolka {{ report.roll_no or '—' }} · {{ report.status }} · {{ report.roll_meters or 0 }} m / {{ report.roll_pieces or 0 }} szt. · {{ report.created_by }}</div>
+                {% if report.notes %}<div class="small text-muted">{{ report.notes }}</div>{% endif %}
+            </div>
+            {% endfor %}
+        </div>
+    </div>
+    {% endif %}
+
+    {% if context.query and not context.plans and not context.unverified_reports and not context.unverified_print_reports %}
     <div class="alert alert-secondary">Brak danych dla podanego zapytania.</div>
     {% elif context.plans %}
 
@@ -492,7 +517,7 @@
                     {% for report in context.reports %}
                     <div class="border rounded p-2 mb-2">
                         <strong>{{ report.job_number }}</strong>
-                        {% if report.plan_id %}<small class="text-muted"> · plan #{{ report.plan_id }}</small>{% endif %}
+                        {% if report.plan_id %}<small class="text-muted"> · plan #{{ report.plan_id }}</small>{% endif %}{% if report.plan_verified == 0 %} <span class="badge bg-warning text-dark">bez planu</span>{% endif %}
                         <div class="small">OK {{ report.ok_quantity }} · NOK {{ report.nok_quantity }} · qty {{ report.quantity }}</div>
                         {% if report.notes %}<div class="small text-muted">{{ report.notes }}</div>{% endif %}
                     </div>

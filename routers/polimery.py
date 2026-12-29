@@ -6,8 +6,9 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from starlette.requests import Request
 
 from db_compat import INTEGRITY_ERRORS
-from dependencies import get_db, is_ajax, require_auth
-from helpers import get_edit_password, log_production_operation, render_template
+from dependencies import forbidden_response, get_db, is_ajax, require_auth
+from helpers import log_production_operation, render_template, safe_local_path, verify_edit_password
+from services.warehouse_audit import POLIMERY_ROLES, record_correction
 
 router = APIRouter()
 
@@ -74,9 +75,9 @@ def polimery(
         "assign_lub": assign_lub,
         "plan_id": plan_id,
         "assign_machine": assign_machine,
-        "return_to": return_to,
+        "return_to": safe_local_path(return_to, ("/maszyna/", "/plany")),
         "assign_plan": assign_plan,
-        "can_edit": user["role"] in ("manager", "admin", "prepress"),
+        "can_edit": user["role"] in POLIMERY_ROLES,
         "needs_edit_password": user["role"] == "prepress",
     })
 
@@ -92,6 +93,8 @@ def dodaj_polimer(
     user=Depends(require_auth),
     conn=Depends(get_db),
 ):
+    if user["role"] not in POLIMERY_ROLES:
+        return forbidden_response(request, "/polimery")
     cur = conn.cursor()
     try:
         cur.execute(
@@ -121,6 +124,8 @@ def pobierz_polimer(
     user=Depends(require_auth),
     conn=Depends(get_db),
 ):
+    if user["role"] not in POLIMERY_ROLES:
+        return forbidden_response(request, "/polimery")
     cur = conn.cursor()
     cur.execute("SELECT * FROM polymers WHERE id=?", (id,))
     p = cur.fetchone()
@@ -150,6 +155,8 @@ def zwroc_polimer(
     user=Depends(require_auth),
     conn=Depends(get_db),
 ):
+    if user["role"] not in POLIMERY_ROLES:
+        return forbidden_response(request, "/polimery")
     cur = conn.cursor()
     cur.execute("SELECT * FROM polymers WHERE id=?", (id,))
     p = cur.fetchone()
@@ -180,6 +187,8 @@ def uszkodz_polimer(
     user=Depends(require_auth),
     conn=Depends(get_db),
 ):
+    if user["role"] not in POLIMERY_ROLES:
+        return forbidden_response(request, "/polimery")
     cur = conn.cursor()
     cur.execute("SELECT * FROM polymers WHERE id=?", (id,))
     p = cur.fetchone()
@@ -210,6 +219,8 @@ def utylizuj_polimer(
     user=Depends(require_auth),
     conn=Depends(get_db),
 ):
+    if user["role"] not in POLIMERY_ROLES:
+        return forbidden_response(request, "/polimery")
     cur = conn.cursor()
     cur.execute("SELECT * FROM polymers WHERE id=?", (id,))
     p = cur.fetchone()
@@ -240,6 +251,8 @@ def przywroc_polimer(
     user=Depends(require_auth),
     conn=Depends(get_db),
 ):
+    if user["role"] not in POLIMERY_ROLES:
+        return forbidden_response(request, "/polimery")
     cur = conn.cursor()
     cur.execute("SELECT * FROM polymers WHERE id=?", (id,))
     p = cur.fetchone()
@@ -292,8 +305,10 @@ def polimer_przypisz_lub(
     conn=Depends(get_db),
 ):
     """Ręczne przypisanie polimeru do numeru LUB i zlecenia."""
+    if user["role"] not in POLIMERY_ROLES:
+        return forbidden_response(request, "/polimery")
     # Walidacja return_to przed open-redirect
-    safe_return = return_to if return_to.startswith("/maszyna/") or return_to.startswith("/plany") else ""
+    safe_return = safe_local_path(return_to, ("/maszyna/", "/plany"))
     cur = conn.cursor()
     cur.execute("SELECT * FROM polymers WHERE id=?", (polimer_id,))
     p = cur.fetchone()
@@ -305,6 +320,11 @@ def polimer_przypisz_lub(
         "INSERT INTO polymer_operations (typ, polymer_id, lokalizacja, uwagi) VALUES ('przypisanie_lub', ?, ?, ?)",
         (polimer_id, p["lokalizacja"],
          f"Przypisano do LUB {assign_lub} (zlecenie ID {plan_id}) przez {user['username']}"),
+    )
+    record_correction(
+        cur, user=user, warehouse="polimery", item_id=polimer_id,
+        item_label=p["kolor"],
+        changes={"lub": (p["lub"], assign_lub)},
     )
     log_production_operation(
         cur, "przypisanie_polimeru_do_lub",
@@ -331,14 +351,13 @@ def polimer_edytuj(
     conn=Depends(get_db),
 ):
     """Edycja danych polimeru — kierownik/admin bez hasła; prepress z hasłem."""
-    allowed = ("manager", "admin", "prepress")
-    if user["role"] not in allowed:
-        return RedirectResponse("/polimery?error=brak_dostepu", status_code=303)
+    if user["role"] not in POLIMERY_ROLES:
+        return forbidden_response(request, "/polimery")
     cur = conn.cursor()
     if user["role"] == "prepress":
-        correct = get_edit_password(cur)
-        if edit_password != correct:
+        if not verify_edit_password(cur, edit_password):
             return RedirectResponse("/polimery?error=bledne_haslo", status_code=303)
+        conn.commit()  # utrwala ewentualną migrację hasła korekty na hash
     cur.execute("SELECT * FROM polymers WHERE id=?", (polimer_id,))
     p = cur.fetchone()
     if not p:
@@ -346,6 +365,18 @@ def polimer_edytuj(
     cur.execute(
         "UPDATE polymers SET lub=?, kolor=?, lokalizacja=?, data_waznosci=?, uwagi=? WHERE id=?",
         (lub, kolor, lokalizacja, data_waznosci if data_waznosci else None, uwagi, polimer_id),
+    )
+    record_correction(
+        cur, user=user, warehouse="polimery", item_id=polimer_id,
+        item_label=p["kolor"],
+        changes={
+            "lub": (p["lub"], lub),
+            "kolor": (p["kolor"], kolor),
+            "lokalizacja": (p["lokalizacja"], lokalizacja),
+            "data_waznosci": (p["data_waznosci"], data_waznosci if data_waznosci else None),
+            "uwagi": (p["uwagi"], uwagi),
+        },
+        via="haslo_korekty" if user["role"] == "prepress" else "rola",
     )
     cur.execute(
         "INSERT INTO polymer_operations (typ, polymer_id, lokalizacja, uwagi) VALUES ('edycja', ?, ?, ?)",

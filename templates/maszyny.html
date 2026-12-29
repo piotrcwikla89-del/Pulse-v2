@@ -28,7 +28,7 @@
             <span class="badge bg-info text-dark me-2">Przypisana maszyna: {{ assigned_machine }}</span>
             {% endif %}
             <a href="/dashboard" class="btn btn-outline-primary btn-sm"><i class="fas fa-home"></i> Dashboard</a>
-            <a href="/logout" class="btn btn-outline-danger btn-sm"><i class="fas fa-sign-out-alt"></i> Wyloguj</a>
+            <form method="post" action="/logout" class="d-inline"><button type="submit" class="btn btn-outline-danger btn-sm"><i class="fas fa-sign-out-alt"></i> Wyloguj</button></form>
         </div>
     </div>
 

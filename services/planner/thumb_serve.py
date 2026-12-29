@@ -114,7 +114,10 @@ def ensure_job_thumbnail(
         name = current.rstrip("/").split("/")[-1]
         existing = find_thumb_file(name)
         if existing is not None:
-            return current if current.startswith("/") else f"/media/planner_thumbs/{name}"
+            # P4: zawsze kanoniczny, uwierzytelniony URL /media/... —
+            # legacy /static/planner_thumbs/... z bazy normalizujemy,
+            # żeby miniatury nie wracały pod publiczny mount static.
+            return f"/media/planner_thumbs/{name}"
 
     path = Path(str(source_path or ""))
     file_hash = (source_hash or "").strip()

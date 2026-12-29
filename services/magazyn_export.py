@@ -8,8 +8,9 @@ produkcji. Format przyjazny polskiemu Excelowi: średnik + BOM UTF-8.
 
 from __future__ import annotations
 
-import csv
 import io
+
+from services.csv_safe import SafeCsvWriter
 
 HEADER = [
     "id",
@@ -45,7 +46,7 @@ def build_magazyn_csv(cur) -> str:
 
     output = io.StringIO()
     output.write("\ufeff")  # BOM: polskie znaki w Excelu
-    writer = csv.writer(output, delimiter=";")
+    writer = SafeCsvWriter(output, delimiter=";")
     writer.writerow(HEADER)
     for fb in farby:
         lub = (fb.get("lub") or "").strip()

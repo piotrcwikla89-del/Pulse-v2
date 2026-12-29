@@ -14,9 +14,17 @@
         <h1><i class="fas fa-chart-bar"></i> Raport Produkcji - {{ machine }}</h1>
         <div>
             <a href="/maszyny" class="btn btn-outline-primary btn-sm"><i class="fas fa-arrow-left"></i> Wróć</a>
-            <a href="/logout" class="btn btn-outline-danger btn-sm"><i class="fas fa-sign-out-alt"></i> Wyloguj</a>
+            <form method="post" action="/logout" class="d-inline"><button type="submit" class="btn btn-outline-danger btn-sm"><i class="fas fa-sign-out-alt"></i> Wyloguj</button></form>
         </div>
     </div>
+
+    {% if error %}
+    <div class="alert alert-warning">{{ error }}</div>
+    {% elif success == 'bez_planu' %}
+    <div class="alert alert-warning">Raport zapisany jako <strong>bez planu (niezweryfikowany)</strong> — tego numeru zlecenia nie ma w aktywnych planach tej maszyny. Sprawdź, czy numer jest poprawny.</div>
+    {% elif success %}
+    <div class="alert alert-success">Raport produkcji zapisany.</div>
+    {% endif %}
 
     <div class="row">
         <div class="col-md-8">
@@ -30,6 +38,7 @@
                             <div class="col-md-6">
                                 <label class="form-label">Numer zlecenia:</label>
                                 <input type="text" name="job_number" class="form-control" required>
+                                <div class="form-text">Jeśli numeru nie ma w aktywnych planach tej maszyny, raport zapisze się jako bez planu (niezweryfikowany) i tak będzie oznaczony u kierownika oraz w traceability.</div>
                             </div>
                             <div class="col-md-6">
                                 <label class="form-label">Całkowita ilość:</label>
@@ -98,7 +107,7 @@
                     <tbody>
                         {% for r in reports %}
                         <tr>
-                            <td>{{ r.job_number }}</td>
+                            <td>{{ r.job_number }}{% if r.plan_verified == 0 %} <span class="badge bg-warning text-dark">bez planu</span>{% endif %}</td>
                             <td>{{ r.quantity }}</td>
                             <td>{{ r.ok_quantity }}</td>
                             <td>{{ r.nok_quantity }}</td>

@@ -1,9 +1,10 @@
 """
 Router: maszyny produkcyjne — widoki, plany, zlecenia, raporty, akcje operatorów.
 """
-import csv
 import io
+import re
 from collections import defaultdict
+from urllib.parse import quote_plus
 
 from pathlib import Path
 
@@ -11,7 +12,7 @@ from fastapi import APIRouter, Depends, Form, Query
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from starlette.requests import Request
 
-from dependencies import get_db, is_ajax, require_auth, require_manager_or_admin
+from dependencies import forbidden_response, get_db, is_ajax, require_auth, require_manager_or_admin
 from helpers import (
     PRODUCTION_MACHINES,
     enrich_plans_with_lub_materials,
@@ -32,7 +33,9 @@ from helpers import (
     resolve_active_shift,
     resolve_plan_id_for_job,
     sum_print_control_rolls,
+    validate_report_quantities,
 )
+from services.csv_safe import SafeCsvWriter
 from time_utils import local_date_str, local_day_bounds_utc, local_time_str, local_today
 
 router = APIRouter()
@@ -1109,7 +1112,7 @@ def maszyna_job_pdf_page(
     return response
 
 
-@router.get("/maszyna/{machine}/job/{plan_id}/raport-zadruku")
+@router.post("/maszyna/{machine}/job/{plan_id}/raport-zadruku")
 def maszyna_job_raport_zadruku(
     machine: str, plan_id: int, request: Request,
     user=Depends(require_auth), conn=Depends(get_db),
@@ -1130,7 +1133,7 @@ def maszyna_job_raport_zadruku(
     return RedirectResponse(f"/maszyna/{machine}/job/{plan_id}?status=success&message=Raport+zadruku+wysłany", status_code=303)
 
 
-@router.get("/maszyna/{machine}/job/{plan_id}/raport-produkcji")
+@router.post("/maszyna/{machine}/job/{plan_id}/raport-produkcji")
 def maszyna_job_raport_produkcji(
     machine: str, plan_id: int, request: Request,
     user=Depends(require_auth), conn=Depends(get_db),
@@ -1151,7 +1154,7 @@ def maszyna_job_raport_produkcji(
     return RedirectResponse(f"/maszyna/{machine}/job/{plan_id}?status=success&message=Raport+produkcji+wysłany", status_code=303)
 
 
-@router.get("/maszyna/{machine}/job/{plan_id}/problem")
+@router.post("/maszyna/{machine}/job/{plan_id}/problem")
 def maszyna_job_problem(
     machine: str, plan_id: int, request: Request,
     user=Depends(require_auth), conn=Depends(get_db),
@@ -1170,7 +1173,7 @@ def maszyna_job_problem(
     return RedirectResponse(f"/maszyna/{machine}/job/{plan_id}?status=warning&message=Problem+zgłoszony", status_code=303)
 
 
-@router.get("/maszyna/{machine}/job/{plan_id}/call-manager")
+@router.post("/maszyna/{machine}/job/{plan_id}/call-manager")
 def maszyna_call_manager(
     machine: str, plan_id: int, request: Request,
     user=Depends(require_auth), conn=Depends(get_db),
@@ -1196,7 +1199,7 @@ def maszyna_call_manager(
     return RedirectResponse(f"/maszyna/{machine}/job/{plan_id}?status=info&message=Kierownik+został+wezwany", status_code=303)
 
 
-@router.get("/maszyna/{machine}/job/{plan_id}/call-mieszalnia")
+@router.post("/maszyna/{machine}/job/{plan_id}/call-mieszalnia")
 def maszyna_call_mieszalnia(
     machine: str, plan_id: int, request: Request,
     user=Depends(require_auth), conn=Depends(get_db),
@@ -1222,7 +1225,7 @@ def maszyna_call_mieszalnia(
     return RedirectResponse(f"/maszyna/{machine}/job/{plan_id}?status=info&message=Operator+mieszalni+został+wezany", status_code=303)
 
 
-@router.get("/maszyna/{machine}/job/{plan_id}/call-prepress")
+@router.post("/maszyna/{machine}/job/{plan_id}/call-prepress")
 def maszyna_call_prepress(
     machine: str, plan_id: int, request: Request,
     user=Depends(require_auth), conn=Depends(get_db),
@@ -1248,9 +1251,10 @@ def maszyna_call_prepress(
     return RedirectResponse(f"/maszyna/{machine}/job/{plan_id}?status=info&message=Prepress+został+wezany", status_code=303)
 
 
-@router.get("/maszyna/{machine}/job/{plan_id}/start")
+@router.post("/maszyna/{machine}/job/{plan_id}/start")
 def maszyna_job_start(
     machine: str, plan_id: int, request: Request,
+    confirm: str = Form(None),
     user=Depends(require_auth), conn=Depends(get_db),
 ):
     if user["role"] == "drukarz" and request.session.get("machine") != machine.upper():
@@ -1265,7 +1269,7 @@ def maszyna_job_start(
     if plan["status"] == "completed":
         return RedirectResponse(f"/maszyna/{machine}/job/{plan_id}?status=info&message=Zlecenie+zostało+już+zakończone", status_code=303)
     prep_ready = plan["farby_prep_status"] == "ready" and plan["polimery_prep_status"] == "ready"
-    if not prep_ready and request.query_params.get("confirm") != "1":
+    if not prep_ready and confirm != "1" and request.query_params.get("confirm") != "1":
         return RedirectResponse(
             f"/maszyna/{machine}/job/{plan_id}?status=warning&message=Brak+pełnego+przygotowania+asortymentu.+Potwierdź+rozpoczęcie+zlecenia",
             status_code=303,
@@ -1340,6 +1344,9 @@ def submit_report(
     if not plan_row:
         return HTMLResponse("Zlecenie nie znalezione", status_code=404)
     lub = plan_row["lub_number"] if plan_row else None
+    # Numer zlecenia w formularzu jest readonly i pochodzi z planu — nie ufaj POST.
+    if plan_row["order_number"]:
+        job_number = str(plan_row["order_number"]).strip()
     dpart = (report_date.split("T")[0] if "T" in report_date else report_date)[:10]
     tpart = report_date.split("T")[1][:8] if "T" in report_date else local_time_str()
     shift_norm = normalize_shift_label(shift)
@@ -1378,8 +1385,9 @@ def submit_report(
             """
             INSERT INTO print_control_reports (
                 machine, date, time, job_number, status, notes, created_by, plan_id,
-                roll_meters, roll_pieces, dimensions_match, colors_match, barcode_grade, roll_no
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                roll_meters, roll_pieces, dimensions_match, colors_match, barcode_grade, roll_no,
+                plan_verified
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
             """,
             (
                 machine.upper(), dpart, tpart, job_number, status_val, notes, user["username"], plan_id,
@@ -1410,6 +1418,12 @@ def submit_report(
         if ok_quantity <= 0 and nok_quantity <= 0 and (roll_totals["pieces"] or 0) > 0:
             ok_quantity = int(roll_totals["ok_pieces"] or 0)
             nok_quantity = int(roll_totals["nok_pieces"] or 0)
+        quantity_error = validate_report_quantities(quantity, ok_quantity, nok_quantity)
+        if quantity_error:
+            return RedirectResponse(
+                f"/maszyna/{machine.lower()}/job/{plan_id}?finalize=1&status=warning&message={quote_plus(quantity_error)}",
+                status_code=303,
+            )
         meters_note = ""
         if (roll_totals["meters"] or 0) > 0:
             meters_note = (
@@ -1421,7 +1435,7 @@ def submit_report(
             elif not notes:
                 notes = meters_note
         cur.execute(
-            "INSERT INTO production_reports (machine, date, shift, job_number, start_time, end_time, quantity, ok_quantity, nok_quantity, notes, created_by, plan_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO production_reports (machine, date, shift, job_number, start_time, end_time, quantity, ok_quantity, nok_quantity, notes, created_by, plan_id, plan_verified) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
             (machine.upper(), dpart, shift_norm, job_number, tpart, tpart, quantity, ok_quantity, nok_quantity, notes, user["username"], plan_id),
         )
         report_id = cur.lastrowid
@@ -1472,6 +1486,9 @@ def submit_report(
 
 @router.get("/maszyna/{machine}/export-csv")
 def export_plany_csv(machine: str, user=Depends(require_auth), conn=Depends(get_db)):
+    # P3: przycisk CSV w planach widzą tylko admin/manager/drukarz.
+    if user["role"] not in ("admin", "manager", "drukarz"):
+        return forbidden_response()
     from services.planner.plan_display import OPERATOR_PLAN_COLUMNS, attach_operator_view
 
     cur = conn.cursor()
@@ -1481,7 +1498,7 @@ def export_plany_csv(machine: str, user=Depends(require_auth), conn=Depends(get_
     )
     plans = attach_operator_view([dict(p) for p in cur.fetchall()])
     output = io.StringIO()
-    writer = csv.writer(output)
+    writer = SafeCsvWriter(output)
     writer.writerow([c["label"] for c in OPERATOR_PLAN_COLUMNS] + ["LUB"])
     for plan in plans:
         writer.writerow([c["raw"] if c["raw"] != "" else "" for c in plan["op_cells"]] + [plan.get("lub_number") or ""])
@@ -1489,7 +1506,9 @@ def export_plany_csv(machine: str, user=Depends(require_auth), conn=Depends(get_
     return StreamingResponse(
         iter([output.getvalue()]),
         media_type="text/csv",
-        headers={"Content-Disposition": f"attachment; filename=plany_{machine.lower()}.csv"},
+        # P5: nazwa pliku tylko z bezpiecznych znaków (parametr URL nie
+        # może wstrzyknąć cudzysłowu/CRLF do nagłówka Content-Disposition).
+        headers={"Content-Disposition": f"attachment; filename=plany_{re.sub(r'[^a-z0-9_-]', '_', machine.lower())}.csv"},
     )
 
 
@@ -1533,13 +1552,16 @@ def maszyna_dodaj_raport_zadruku(
     conn=Depends(get_db),
 ):
     cur = conn.cursor()
+    job_number = (job_number or "").strip()
+    if not job_number:
+        return RedirectResponse(f"/maszyna/{machine}/raport-zadruku?error=zlecenie", status_code=303)
     plan_id = resolve_plan_id_for_job(cur, machine, job_number)
     dims = normalize_yes_no(dimensions_match)
     colors = normalize_yes_no(colors_match)
     grade = normalize_barcode_grade(barcode_grade)
     if dims not in ("tak", "nie") or colors not in ("tak", "nie") or not grade:
         return RedirectResponse(f"/maszyna/{machine}/raport-zadruku?error=ankieta", status_code=303)
-    if roll_meters <= 0 and roll_pieces <= 0:
+    if roll_meters < 0 or roll_pieces < 0 or (roll_meters <= 0 and roll_pieces <= 0):
         return RedirectResponse(f"/maszyna/{machine}/raport-zadruku?error=ilosc", status_code=303)
     status = print_control_status_from_answers(dims, colors, grade)
     next_roll = 1
@@ -1554,12 +1576,14 @@ def maszyna_dodaj_raport_zadruku(
         """
         INSERT INTO print_control_reports (
             machine, date, time, job_number, status, notes, created_by, plan_id,
-            roll_meters, roll_pieces, dimensions_match, colors_match, barcode_grade, roll_no
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            roll_meters, roll_pieces, dimensions_match, colors_match, barcode_grade, roll_no,
+            plan_verified
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             machine.upper(), local_date_str(), local_time_str(), job_number, status, notes, user["username"], plan_id,
             float(roll_meters), int(roll_pieces), dims, colors, grade, next_roll,
+            1 if plan_id else 0,
         ),
     )
     log_production_operation(
@@ -1575,14 +1599,23 @@ def maszyna_dodaj_raport_zadruku(
     )
     conn.commit()
     if is_ajax(request):
-        return JSONResponse({"success": True, "message": "Raport zadruku dodany"})
+        return JSONResponse({
+            "success": True,
+            "plan_verified": bool(plan_id),
+            "message": "Raport zadruku dodany" if plan_id else
+                       "Raport zadruku dodany jako bez planu (niezweryfikowany) — numeru nie ma w aktywnych planach tej maszyny.",
+        })
     if user["role"] in ("manager", "admin"):
         return RedirectResponse(f"/kierownik/rejestr-raportow?date={local_today().strftime('%Y-%m-%d')}", status_code=303)
-    return RedirectResponse(f"/maszyna/{machine}/raport-zadruku?success=dodano", status_code=303)
+    suffix = "success=dodano" if plan_id else "success=bez_planu"
+    return RedirectResponse(f"/maszyna/{machine}/raport-zadruku?{suffix}", status_code=303)
 
 
 @router.get("/maszyna/{machine}/raport-produkcji")
-def maszyna_raport_produkcji(machine: str, request: Request, user=Depends(require_auth), conn=Depends(get_db)):
+def maszyna_raport_produkcji(
+    machine: str, request: Request, user=Depends(require_auth), conn=Depends(get_db),
+    success: str = Query(""), error: str = Query(""),
+):
     cur = conn.cursor()
     start_utc, end_utc = local_day_bounds_utc()
     cur.execute(
@@ -1594,6 +1627,8 @@ def maszyna_raport_produkcji(machine: str, request: Request, user=Depends(requir
         "machine": machine.upper(),
         "reports": reports,
         "user": {"username": user["username"], "role": user["role"]},
+        "success": success,
+        "error": error,
     })
 
 
@@ -1610,11 +1645,29 @@ def maszyna_dodaj_raport_produkcji(
     conn=Depends(get_db),
 ):
     cur = conn.cursor()
+    job_number = (job_number or "").strip()
+    if not job_number:
+        if is_ajax(request):
+            return JSONResponse({"success": False, "message": "Podaj numer zlecenia."}, status_code=400)
+        return RedirectResponse(
+            f"/maszyna/{machine}/raport-produkcji?error={quote_plus('Podaj numer zlecenia.')}",
+            status_code=303,
+        )
+    quantity_error = validate_report_quantities(quantity, ok_quantity, nok_quantity)
+    if quantity_error:
+        if is_ajax(request):
+            return JSONResponse({"success": False, "message": quantity_error}, status_code=400)
+        return RedirectResponse(
+            f"/maszyna/{machine}/raport-produkcji?error={quote_plus(quantity_error)}",
+            status_code=303,
+        )
+    # Raport bez aktywnego planu jest legalny (praca poza planem / plan jeszcze
+    # niezaimportowany), ale zapisuje się oznaczony jako niezweryfikowany.
     plan_id = resolve_plan_id_for_job(cur, machine, job_number)
     current_time = local_time_str()
     cur.execute(
-        "INSERT INTO production_reports (machine, date, shift, job_number, start_time, end_time, quantity, ok_quantity, nok_quantity, notes, created_by, plan_id) VALUES (?, ?, 'dzien', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (machine.upper(), local_date_str(), job_number, current_time, current_time, quantity, ok_quantity, nok_quantity, notes, user["username"], plan_id),
+        "INSERT INTO production_reports (machine, date, shift, job_number, start_time, end_time, quantity, ok_quantity, nok_quantity, notes, created_by, plan_id, plan_verified) VALUES (?, ?, 'dzien', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (machine.upper(), local_date_str(), job_number, current_time, current_time, quantity, ok_quantity, nok_quantity, notes, user["username"], plan_id, 1 if plan_id else 0),
     )
     log_production_operation(cur, "raport_produkcji", f"[Panel maszyny] {job_number} qty {quantity} OK {ok_quantity} NOK {nok_quantity}", machine.upper(), plan_id, user["username"])
     log_domain_event(cur, "RAPORT_PRODUKCJI_ZAPISANY", user["username"], machine.upper(), plan_id, None)
@@ -1624,10 +1677,16 @@ def maszyna_dodaj_raport_produkcji(
     )
     conn.commit()
     if is_ajax(request):
-        return JSONResponse({"success": True, "message": "Raport produkcji dodany"})
+        return JSONResponse({
+            "success": True,
+            "plan_verified": bool(plan_id),
+            "message": "Raport produkcji dodany" if plan_id else
+                       "Raport produkcji dodany jako bez planu (niezweryfikowany) — numeru nie ma w aktywnych planach tej maszyny.",
+        })
     if user["role"] in ("manager", "admin"):
         return RedirectResponse(f"/kierownik/rejestr-raportow?date={local_today().strftime('%Y-%m-%d')}", status_code=303)
-    return RedirectResponse(f"/maszyna/{machine}/raport-produkcji?success=dodano", status_code=303)
+    suffix = "success=dodano" if plan_id else "success=bez_planu"
+    return RedirectResponse(f"/maszyna/{machine}/raport-produkcji?{suffix}", status_code=303)
 
 
 @router.get("/maszyna/{machine}")

@@ -149,6 +149,52 @@ def _find_matching_plans(cur, query_norm: str) -> list[dict]:
     return sorted(found.values(), key=lambda p: int(p.get("id") or 0), reverse=True)
 
 
+def _find_unverified_reports(cur, query_norm: str) -> dict:
+    """Raporty bez planu (plan_verified=0) pasujące do numeru zlecenia.
+
+    Bez tego raport ręczny z numerem spoza planów był w traceability
+    niewidoczny („duch"), mimo że istnieje w bazie i statystykach.
+    """
+    empty = {"reports": [], "print_reports": []}
+    if not query_norm:
+        return empty
+    candidates = _search_candidates(query_norm)
+    if not candidates:
+        return empty
+    placeholders = ",".join("?" * len(candidates))
+    out = {}
+    for key, table in (("reports", "production_reports"), ("print_reports", "print_control_reports")):
+        try:
+            cur.execute(
+                f"""
+                SELECT * FROM {table}
+                WHERE (plan_id IS NULL OR COALESCE(plan_verified, 0) = 0)
+                  AND (job_number IN ({placeholders}) OR UPPER(TRIM(job_number)) = UPPER(?))
+                ORDER BY created_at DESC, id DESC
+                LIMIT 50
+                """,
+                tuple(candidates) + (query_norm,),
+            )
+            out[key] = [_as_dict(row, cur) for row in cur.fetchall()]
+        except Exception:
+            # Starsza baza bez kolumny plan_verified (przed migracją).
+            try:
+                cur.execute(
+                    f"""
+                    SELECT * FROM {table}
+                    WHERE plan_id IS NULL
+                      AND (job_number IN ({placeholders}) OR UPPER(TRIM(job_number)) = UPPER(?))
+                    ORDER BY created_at DESC, id DESC
+                    LIMIT 50
+                    """,
+                    tuple(candidates) + (query_norm,),
+                )
+                out[key] = [_as_dict(row, cur) for row in cur.fetchall()]
+            except Exception:
+                out[key] = []
+    return out
+
+
 def _recent_plans(cur, limit: int = 20) -> list[dict]:
     cur.execute(
         """
@@ -534,6 +580,7 @@ def _build_traceability_context(cur, query: str, plan_id: int | None = None) -> 
         dossier_ids = [int(p["id"]) for p in plans]
 
     dossier = _fetch_for_plan_ids(cur, dossier_ids)
+    unverified = _find_unverified_reports(cur, query_norm)
     plans_view = _enrich_plan_summaries(cur, plans)
 
     selected_view = None
@@ -586,6 +633,8 @@ def _build_traceability_context(cur, query: str, plan_id: int | None = None) -> 
         "issues": selected_dossier["issues"] if selected else dossier["issues"],
         "roll_totals": selected_dossier.get("roll_totals") if selected else None,
         "planned": selected_dossier.get("planned") if selected else None,
+        "unverified_reports": unverified["reports"],
+        "unverified_print_reports": unverified["print_reports"],
         "aggregate": {
             "reports": dossier["reports"],
             "print_reports": dossier["print_reports"],
@@ -633,7 +682,8 @@ def traceability_pdf(
 
     cur = conn.cursor()
     context = _build_traceability_context(cur, query_norm, plan_id=plan_id)
-    if not context.get("plans"):
+    if not context.get("plans") and not context.get("unverified_reports") \
+            and not context.get("unverified_print_reports"):
         return RedirectResponse(
             f"/traceability?query={query_norm}",
             status_code=303,

@@ -1,4 +1,9 @@
-"""Bezpieczne listowanie folderów po stronie serwera (Windows / Linux / Render)."""
+"""Bezpieczne listowanie folderów po stronie serwera (Windows / Linux / Render).
+
+P4: w trybie serwerowym przeglądanie tylko wewnątrz katalogu bazowego
+(PLANNER_PDF_ROOT / uploady planisty); dowolny folder tylko w trybie
+lokalnym offline (PULSE_LOCAL_MODE=1).
+"""
 
 from __future__ import annotations
 
@@ -6,7 +11,7 @@ import os
 import string
 from pathlib import Path
 
-from services.runtime_env import is_render, path_allowed_for_browse, planner_browse_roots
+from services.runtime_env import is_local_mode, path_allowed_for_browse, planner_browse_roots
 
 
 def normalize_folder_path(raw: str | None) -> str:
@@ -51,15 +56,15 @@ def parent_path(path: str) -> str | None:
         return None
     if len(str(p)) <= 3 and ":" in str(p):
         return None
-    # Na Render nie wychodź poza whitelistę — parent poza rootami = None
+    # W trybie serwerowym nie wychodź poza katalog bazowy — parent poza nim = None
     parent_s = str(parent)
-    if is_render() and parent_s and not path_allowed_for_browse(parent_s):
+    if not is_local_mode() and parent_s and not path_allowed_for_browse(parent_s):
         return None
     return parent_s
 
 
 def browse_directory(path: str | None = None) -> dict:
-    """Zwraca listę podfolderów. ``path`` puste = dyski / skróty / whitelist Render."""
+    """Zwraca listę podfolderów. ``path`` puste = dyski / skróty / katalog bazowy."""
 
     raw = normalize_folder_path(path)
     if not raw:
@@ -74,7 +79,7 @@ def browse_directory(path: str | None = None) -> dict:
                         "pdf_count": _count_pdfs(candidate, shallow=True),
                     }
                 )
-        if not is_render():
+        if is_local_mode():
             items.extend(list_windows_drives())
         return {
             "ok": True,
@@ -83,10 +88,10 @@ def browse_directory(path: str | None = None) -> dict:
             "exists": True,
             "items": items,
             "pdf_count_here": 0,
-            "message": "Wybierz folder (na Render: uploady / PLANNER_PDF_ROOT)",
+            "message": "Wybierz folder" if is_local_mode() else "Wybierz folder (tryb serwerowy: uploady / PLANNER_PDF_ROOT)",
         }
 
-    if is_render() and not path_allowed_for_browse(raw):
+    if not path_allowed_for_browse(raw):
         return {
             "ok": False,
             "path": raw,
@@ -94,7 +99,7 @@ def browse_directory(path: str | None = None) -> dict:
             "exists": False,
             "items": [],
             "pdf_count_here": 0,
-            "message": "Ścieżka poza dozwoloną whitelistą (ustaw PLANNER_PDF_ROOT lub użyj uploadu).",
+            "message": "Ścieżka poza dozwolonym katalogiem bazowym (ustaw PLANNER_PDF_ROOT lub użyj uploadu).",
         }
 
     if not os.path.isdir(raw):
@@ -118,7 +123,7 @@ def browse_directory(path: str | None = None) -> dict:
                         continue
                     if entry.name.startswith("."):
                         continue
-                    if is_render() and not path_allowed_for_browse(entry.path):
+                    if not path_allowed_for_browse(entry.path):
                         continue
                     items.append(
                         {

@@ -223,22 +223,22 @@
                 <div class="card-body">
                     <p class="mb-4">Przed startem operator ma dostęp do działań pomocniczych, ale raporty i finalizacja pozostają zablokowane do czasu rozpoczęcia zlecenia.</p>
                     <div class="action-grid">
-                        <a href="/maszyna/{{ machine|lower }}/job/{{ plan.id }}/problem" class="action-card warning-tone">
+                        <form method="post" action="/maszyna/{{ machine|lower }}/job/{{ plan.id }}/problem" class="d-grid"><button type="submit" class="action-card warning-tone border-0 text-start w-100 h-100">
                             <strong><i class="fas fa-exclamation-triangle me-2"></i>Zgłoś problem</strong>
                             <small>Powiadom kierownika o przeszkodzie przed startem.</small>
-                        </a>
-                        <a href="/maszyna/{{ machine|lower }}/job/{{ plan.id }}/call-manager" class="action-card primary-tone">
+                        </button></form>
+                        <form method="post" action="/maszyna/{{ machine|lower }}/job/{{ plan.id }}/call-manager" class="d-grid"><button type="submit" class="action-card primary-tone border-0 text-start w-100 h-100">
                             <strong><i class="fas fa-user-tie me-2"></i>Wezwij kierownika</strong>
                             <small>Skonsultuj decyzję lub blokadę produkcyjną.</small>
-                        </a>
-                        <a href="/maszyna/{{ machine|lower }}/job/{{ plan.id }}/call-mieszalnia" class="action-card {% if plan.farby_prep_status == 'ready' %}disabled{% else %}danger-tone{% endif %}">
+                        </button></form>
+                        <form method="post" action="/maszyna/{{ machine|lower }}/job/{{ plan.id }}/call-mieszalnia" class="d-grid"><button type="submit" class="action-card {% if plan.farby_prep_status == 'ready' %}disabled{% else %}danger-tone{% endif %} border-0 text-start w-100 h-100">
                             <strong><i class="fas fa-flask me-2"></i>Wezwij mieszalnię</strong>
                             <small>{% if plan.farby_prep_status == 'ready' %}Farby są już gotowe.{% else %}Przyspiesz przygotowanie farb do startu.{% endif %}</small>
-                        </a>
-                        <a href="/maszyna/{{ machine|lower }}/job/{{ plan.id }}/call-prepress" class="action-card {% if plan.polimery_prep_status == 'ready' %}disabled{% else %}danger-tone{% endif %}">
+                        </button></form>
+                        <form method="post" action="/maszyna/{{ machine|lower }}/job/{{ plan.id }}/call-prepress" class="d-grid"><button type="submit" class="action-card {% if plan.polimery_prep_status == 'ready' %}disabled{% else %}danger-tone{% endif %} border-0 text-start w-100 h-100">
                             <strong><i class="fas fa-images me-2"></i>Wezwij prepress</strong>
                             <small>{% if plan.polimery_prep_status == 'ready' %}Polimery są już gotowe.{% else %}Przyspiesz przygotowanie polimerów do startu.{% endif %}</small>
-                        </a>
+                        </button></form>
                     </div>
                 </div>
             </div>
@@ -276,9 +276,11 @@
                         <strong>Asortyment gotowy</strong>
                         <div class="small">Możesz bezpiecznie rozpocząć pracę na zleceniu.</div>
                     </div>
-                    <a href="/maszyna/{{ machine|lower }}/job/{{ plan.id }}/start" class="btn btn-primary w-100">
+                    <form method="post" action="/maszyna/{{ machine|lower }}/job/{{ plan.id }}/start">
+                        <button type="submit" class="btn btn-primary w-100">
                         <i class="fas fa-play"></i> Rozpocznij zlecenie
-                    </a>
+                        </button>
+                    </form>
                     {% else %}
                     <div class="surface-note mb-3">
                         <strong>Brak pełnego przygotowania</strong>
@@ -310,22 +312,22 @@
                             <strong><i class="fas fa-flag-checkered me-2"></i>Zakończ i wypełnij raport produkcji</strong>
                             <small>Finalizacja zlecenia następuje dopiero po wysłaniu raportu końcowego.</small>
                         </button>
-                        <a href="/maszyna/{{ machine|lower }}/job/{{ plan.id }}/problem" class="action-card warning-tone">
+                        <form method="post" action="/maszyna/{{ machine|lower }}/job/{{ plan.id }}/problem" class="d-grid"><button type="submit" class="action-card warning-tone border-0 text-start w-100 h-100">
                             <strong><i class="fas fa-exclamation-triangle me-2"></i>Zgłoś problem</strong>
                             <small>Zarejestruj przeszkodę na aktywnym zleceniu.</small>
-                        </a>
-                        <a href="/maszyna/{{ machine|lower }}/job/{{ plan.id }}/call-manager" class="action-card danger-tone">
+                        </button></form>
+                        <form method="post" action="/maszyna/{{ machine|lower }}/job/{{ plan.id }}/call-manager" class="d-grid"><button type="submit" class="action-card danger-tone border-0 text-start w-100 h-100">
                             <strong><i class="fas fa-user-tie me-2"></i>Wezwij kierownika</strong>
                             <small>Natychmiastowy kontakt dla decyzji produkcyjnej.</small>
-                        </a>
-                        <a href="/maszyna/{{ machine|lower }}/job/{{ plan.id }}/call-mieszalnia" class="action-card primary-tone">
+                        </button></form>
+                        <form method="post" action="/maszyna/{{ machine|lower }}/job/{{ plan.id }}/call-mieszalnia" class="d-grid"><button type="submit" class="action-card primary-tone border-0 text-start w-100 h-100">
                             <strong><i class="fas fa-flask me-2"></i>Wezwij mieszalnię</strong>
                             <small>Wsparcie farb podczas trwającej produkcji.</small>
-                        </a>
-                        <a href="/maszyna/{{ machine|lower }}/job/{{ plan.id }}/call-prepress" class="action-card primary-tone">
+                        </button></form>
+                        <form method="post" action="/maszyna/{{ machine|lower }}/job/{{ plan.id }}/call-prepress" class="d-grid"><button type="submit" class="action-card primary-tone border-0 text-start w-100 h-100">
                             <strong><i class="fas fa-images me-2"></i>Wezwij prepress</strong>
                             <small>Wsparcie polimerów i ustawień form.</small>
-                        </a>
+                        </button></form>
                     </div>
 
                     <div class="card timeline-card border-0 shadow-none">
@@ -658,7 +660,7 @@
       </div>
       <div class="modal-footer">
         <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Nie</button>
-        <a href="/maszyna/{{ machine|lower }}/job/{{ plan.id }}/start?confirm=1" class="btn btn-warning">Tak, rozpocznij</a>
+        <form method="post" action="/maszyna/{{ machine|lower }}/job/{{ plan.id }}/start" class="d-inline"><input type="hidden" name="confirm" value="1"><button type="submit" class="btn btn-warning">Tak, rozpocznij</button></form>
       </div>
     </div>
   </div>

@@ -48,6 +48,10 @@
   const upBtn = document.getElementById('fpUpBtn');
   const homeBtn = document.getElementById('fpHomeBtn');
 
+  function escapeHtml(s) {
+    return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  }
+
   function openPicker(input) {
     targetInput = input;
     const start = (input && input.value) ? input.value : '';
@@ -75,7 +79,7 @@
       selectBtn.disabled = !(data.ok && currentPath);
       renderItems(data.items || []);
     } catch (err) {
-      listEl.innerHTML = '<div class="list-group-item text-danger">Błąd przeglądania: ' + err + '</div>';
+      listEl.innerHTML = '<div class="list-group-item text-danger">Błąd przeglądania: ' + escapeHtml(err && err.message ? err.message : err) + '</div>';
       selectBtn.disabled = true;
     }
   }
@@ -92,9 +96,9 @@
       btn.className = 'list-group-item list-group-item-action d-flex justify-content-between align-items-center';
       const icon = item.kind === 'drive' ? 'fa-hdd' : (item.kind === 'shortcut' ? 'fa-star' : 'fa-folder');
       const badge = (item.pdf_count != null && item.pdf_count > 0)
-        ? `<span class="badge bg-secondary">${item.pdf_count} PDF</span>`
+        ? `<span class="badge bg-secondary">${escapeHtml(item.pdf_count)} PDF</span>`
         : '';
-      btn.innerHTML = `<span><i class="fas ${icon} me-2 text-warning"></i>${item.name}</span>${badge}`;
+      btn.innerHTML = `<span><i class="fas ${icon} me-2 text-warning"></i>${escapeHtml(item.name)}</span>${badge}`;
       btn.addEventListener('click', () => loadBrowse(item.path));
       listEl.appendChild(btn);
     });

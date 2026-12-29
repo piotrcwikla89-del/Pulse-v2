@@ -28,6 +28,7 @@ from services.planner.queue_order import (
 )
 from services.planner.settings import get_all_planner_settings, set_planner_setting
 from services.runtime_env import planner_upload_dir
+from services.security import hash_password, is_hashed, verify_password
 
 router = APIRouter(prefix="/planista")
 
@@ -134,7 +135,7 @@ def _pool_excluded_job_ids(cur, draft_id: int) -> set[int]:
     return _draft_assigned_job_ids(cur, draft_id) | _live_assigned_job_ids(cur)
 
 
-def _verify_user_password(cur, username: str, password: str) -> bool:
+def _verify_user_password(cur, username: str, password: str, conn=None) -> bool:
     if not password:
         return False
     cur.execute("SELECT password FROM users WHERE username=?", (username,))
@@ -142,7 +143,17 @@ def _verify_user_password(cur, username: str, password: str) -> bool:
     if not row:
         return False
     stored = _row_get(row, "password", 0) or ""
-    return str(stored) == str(password)
+    if not verify_password(password, stored):
+        return False
+    if not is_hashed(stored):
+        # Migracja: stare hasło plaintext podmieniamy na hash.
+        cur.execute(
+            "UPDATE users SET password=? WHERE username=?",
+            (hash_password(password), username),
+        )
+        if conn is not None:
+            conn.commit()
+    return True
 
 
 def _remove_planned_for_job(cur, *, job_id: int | None, order_number: str | None) -> list[str]:
@@ -395,6 +406,13 @@ def planista_scan(
 ):
     cur = conn.cursor()
     folder = normalize_folder_path(folder)
+    # P4: folder poza katalogiem bazowym odrzucamy przed zapisem
+    # ustawienia (tryb serwerowy; lokalnie dowolny folder).
+    if folder:
+        from services.runtime_env import SCAN_BLOCKED_MESSAGE, path_allowed_for_scan
+
+        if not path_allowed_for_scan(folder):
+            return RedirectResponse(f"/planista?error={_q(SCAN_BLOCKED_MESSAGE)}", status_code=303)
     try:
         if folder:
             set_planner_setting(cur, "planner_pdf_root", folder)
@@ -408,7 +426,7 @@ def planista_scan(
             pass
         return RedirectResponse(f"/planista?error={_q('Skan nieudany: ' + str(exc)[:200])}", status_code=303)
     msg = summary.as_text()
-    if summary.missing_root:
+    if summary.missing_root or summary.blocked_root:
         return RedirectResponse(f"/planista?error={_q(msg)}", status_code=303)
     return RedirectResponse(f"/planista?success={_q('Skan: ' + msg)}", status_code=303)
 
@@ -423,13 +441,21 @@ async def planista_import_excel(
 ):
     """Import Excel: plan produkcyjny ERP, katalog farb ORDER_COLORS lub prosty plan."""
 
-    name = (file.filename or "").lower()
-    if not (name.endswith(".xlsx") or name.endswith(".xlsm")):
-        return RedirectResponse(
-            f"/planista?error={_q('Wymagany plik .xlsx (Excel)')}",
-            status_code=303,
-        )
-    content = await file.read()
+    from services.uploads import (
+        UploadRejected,
+        excel_max_bytes,
+        read_upload_limited,
+        validate_content,
+        validate_extension,
+    )
+
+    # P4: rozszerzenie + sygnatura Excela + limit rozmiaru przed importem.
+    try:
+        validate_extension(file.filename or "", {".xlsx", ".xlsm"}, "importu Excel")
+        content = await read_upload_limited(file, excel_max_bytes(), "importu Excel")
+        validate_content("excel", file.filename or "", content)
+    except UploadRejected as exc:
+        return RedirectResponse(f"/planista?error={_q(str(exc))}", status_code=303)
     cur = conn.cursor()
     try:
         report = import_excel_bytes(
@@ -465,25 +491,25 @@ async def planista_upload_pdfs(
 ):
     """Import testowy: zapis PDF do lokalnego folderu staging i od razu skan."""
 
+    # P4: cała paczka walidowana (typ/sygnatura/rozmiar/liczba) do
+    # plików tymczasowych; odrzucenie = brak zapisu częściowego
+    # (wcześniej nie-PDF były cicho pomijane, a zapis szedł plik po pliku).
+    from services.uploads import UploadRejected, stage_pdf_uploads
+
     staging = planner_upload_dir()
-    saved = 0
-    for upload in files:
-        name = (upload.filename or "").strip()
-        if not name.lower().endswith(".pdf"):
-            continue
-        safe = Path(name).name
-        target = staging / safe
-        content = await upload.read()
-        if not content:
-            continue
-        target.write_bytes(content)
-        saved += 1
+    try:
+        staged = await stage_pdf_uploads(files, staging)
+    except UploadRejected as exc:
+        return RedirectResponse(f"/planista?error={_q(str(exc))}", status_code=303)
+    import os
+
+    for safe_name, tmp_path in staged:
+        os.replace(tmp_path, staging / safe_name)
+    saved = len(staged)
     cur = conn.cursor()
     set_planner_setting(cur, "planner_pdf_root", str(staging))
     summary = scan_pdf_folder(cur, str(staging), process=True, limit=3)
     conn.commit()
-    if saved == 0:
-        return RedirectResponse("/planista?error=Nie+wgrano+plik%C3%B3w+PDF", status_code=303)
     return RedirectResponse(
         f"/planista?success={_q(f'Wgrano {saved} PDF. {summary.as_text()}')}",
         status_code=303,
@@ -739,7 +765,7 @@ async def planista_pool_restore(
     job_id = payload.get("job_id")
 
     cur = conn.cursor()
-    if not _verify_user_password(cur, user["username"], password):
+    if not _verify_user_password(cur, user["username"], password, conn):
         return JSONResponse({"ok": False, "error": "Nieprawidłowe hasło"}, status_code=403)
 
     order_number = None
@@ -1292,7 +1318,14 @@ def planista_settings(
     watcher_enabled: str = Form("0"),
 ):
     cur = conn.cursor()
-    set_planner_setting(cur, "planner_pdf_root", normalize_folder_path(pdf_root))
+    pdf_root = normalize_folder_path(pdf_root)
+    # P4: nie zapisuj folderu spoza katalogu bazowego w trybie serwerowym.
+    if pdf_root:
+        from services.runtime_env import SCAN_BLOCKED_MESSAGE, path_allowed_for_scan
+
+        if not path_allowed_for_scan(pdf_root):
+            return RedirectResponse(f"/planista?error={_q(SCAN_BLOCKED_MESSAGE)}", status_code=303)
+    set_planner_setting(cur, "planner_pdf_root", pdf_root)
     set_planner_setting(cur, "planner_scan_interval_min", str(scan_interval_min).strip() or "5")
     set_planner_setting(cur, "planner_watcher_enabled", "1" if watcher_enabled in ("1", "on", "true") else "0")
     conn.commit()

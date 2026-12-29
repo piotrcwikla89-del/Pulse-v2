@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Audit korekt magazynowych</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+    <link rel="stylesheet" href="/static/app-modern.css">
+</head>
+<body class="bg-light stock-page">
+<div class="container-fluid px-3 px-lg-4 mt-3 mb-5">
+    <div class="page-toolbar">
+        <div>
+            <h1 class="mb-1"><i class="fas fa-clipboard-list"></i> Audit korekt magazynowych</h1>
+            <p class="mb-0">Ostatnie korekty pozycji magazynowych — kto, kiedy i co zmienił (stara → nowa wartość).</p>
+        </div>
+        <div class="toolbar-actions">
+            <span class="btn btn-outline-secondary btn-sm disabled"><i class="fas fa-user"></i> {{ user.username }}</span>
+            <a href="/magazyn" class="btn btn-secondary btn-sm"><i class="fas fa-boxes"></i> Magazyn farb</a>
+            <a href="/polimery" class="btn btn-secondary btn-sm"><i class="fas fa-cubes"></i> Polimery</a>
+        </div>
+    </div>
+
+    <div class="card shadow-sm">
+        <div class="table-responsive">
+            <table class="table table-sm table-striped mb-0">
+                <thead>
+                    <tr>
+                        <th>Kiedy</th>
+                        <th>Kto</th>
+                        <th>Magazyn</th>
+                        <th>Pozycja</th>
+                        <th>Pole</th>
+                        <th>Stara wartość</th>
+                        <th>Nowa wartość</th>
+                        <th>Tryb</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for k in korekty %}
+                    <tr>
+                        <td class="text-nowrap">{{ k.created_at }}</td>
+                        <td>{{ k.username }}{% if k.role %} <span class="text-muted">({{ k.role }})</span>{% endif %}</td>
+                        <td>{{ k.warehouse }}</td>
+                        <td>{{ k.item_label or '' }}{% if k.item_id %} <span class="text-muted">#{{ k.item_id }}</span>{% endif %}</td>
+                        <td><code>{{ k.field }}</code></td>
+                        <td>{{ k.old_value if k.old_value is not none else '—' }}</td>
+                        <td>{{ k.new_value if k.new_value is not none else '—' }}</td>
+                        <td>{% if k.via == 'haslo_korekty' %}<span class="badge bg-warning text-dark">hasło korekty</span>{% else %}<span class="badge bg-secondary">rola</span>{% endif %}</td>
+                    </tr>
+                    {% else %}
+                    <tr><td colspan="8" class="text-center text-muted py-4">Brak zarejestrowanych korekt.</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+</body>
+</html>

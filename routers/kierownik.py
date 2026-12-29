@@ -1,6 +1,8 @@
 """
 Router: panel kierownika — raporty, statystyki, dziennik zmian.
 """
+import re
+
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import RedirectResponse, Response
 from starlette.requests import Request
@@ -204,7 +206,8 @@ def kierownik_raporty_dzienne_pdf(
     cur = conn.cursor()
     payload = build_daily_packages(cur, date_q, shift=shift)
     pdf_bytes = render_shift_summary_pdf(payload, generated_by=user["username"])
-    filename = f"raport_zmiany_{date_q}_{shift}.pdf"
+    # P5: date_q z URL — do nazwy pliku tylko bezpieczne znaki.
+    filename = f"raport_zmiany_{re.sub(r'[^0-9-]', '_', date_q)}_{shift}.pdf"
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",

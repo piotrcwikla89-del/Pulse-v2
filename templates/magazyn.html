@@ -39,7 +39,7 @@
         </div>
         <div class="toolbar-actions">
             <span class="btn btn-outline-secondary btn-sm disabled"><i class="fas fa-user"></i> {{ user.username }}</span>
-            <a href="/logout" class="btn btn-outline-danger btn-sm"><i class="fas fa-sign-out-alt"></i> Wyloguj</a>
+            <form method="post" action="/logout" class="d-inline"><button type="submit" class="btn btn-outline-danger btn-sm"><i class="fas fa-sign-out-alt"></i> Wyloguj</button></form>
         </div>
     </div>
 
@@ -65,6 +65,7 @@
         <a href="/historia" class="btn btn-outline-dark btn-sm"><i class="fas fa-history"></i> Historia</a>
         <a href="/magazyn/export" class="btn btn-success btn-sm"><i class="fas fa-file-csv"></i> Eksport magazynu CSV</a>
         <a href="/export" class="btn btn-outline-success btn-sm"><i class="fas fa-file-csv"></i> Eksport historii CSV</a>
+        {% if user.role in ['admin', 'manager'] %}<a href="/magazyn/audit-korekt" class="btn btn-outline-dark btn-sm"><i class="fas fa-clipboard-list"></i> Audit korekt</a>{% endif %}
     </div>
 
     <div class="stock-panel">
@@ -195,7 +196,7 @@
                             <input type="hidden" name="plan_id" value="{{ plan_id }}">
                             <input type="hidden" name="assign_machine" value="{{ assign_machine }}">
                             <input type="hidden" name="return_to" value="{{ return_to }}">
-                            <button class="btn btn-sm btn-warning fw-semibold" onclick="return confirm('Przypisać farbę {{ f.pantone }} do LUB {{ assign_lub }}?')">
+                            <button class="btn btn-sm btn-warning fw-semibold" onclick='return confirm({{ ('Przypisać farbę ' ~ f.pantone ~ ' do LUB ' ~ assign_lub ~ '?')|tojson }})'>
                                 <i class="fas fa-link"></i> Przypisz
                             </button>
                         </form>
@@ -271,12 +272,19 @@
         toast.setAttribute('role', 'alert');
         toast.setAttribute('aria-live', 'assertive');
         toast.setAttribute('aria-atomic', 'true');
-        toast.innerHTML = `
-            <div class="d-flex">
-                <div class="toast-body">${message}</div>
-                <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast"></button>
-            </div>
-        `;
+        // P5: komunikat wstawiamy jako tekst (textContent), nie HTML.
+        const toastFlex = document.createElement('div');
+        toastFlex.className = 'd-flex';
+        const toastBody = document.createElement('div');
+        toastBody.className = 'toast-body';
+        toastBody.textContent = message;
+        const toastClose = document.createElement('button');
+        toastClose.type = 'button';
+        toastClose.className = 'btn-close btn-close-white me-2 m-auto';
+        toastClose.setAttribute('data-bs-dismiss', 'toast');
+        toastFlex.appendChild(toastBody);
+        toastFlex.appendChild(toastClose);
+        toast.appendChild(toastFlex);
         toastContainer.appendChild(toast);
         const bsToast = new bootstrap.Toast(toast, { delay: 3000 });
         bsToast.show();
@@ -305,6 +313,7 @@
                         let msg = '';
                         if (data.error === 'przeterminowana') msg = '❌ Nie można pobrać farby przeterminowanej!';
                         else if (data.error === 'niedostepna') msg = '❌ Farba nie jest dostępna!';
+                        else if (data.error === 'brak_dostepu') msg = '❌ Brak dostępu do tej operacji dla Twojej roli!';
                         else if (data.error === 'nie_w_uzyciu') msg = '❌ Farba nie jest w użyciu!';
                         else msg = '❌ Wystąpił błąd!';
                         showToast(msg, 'error');
