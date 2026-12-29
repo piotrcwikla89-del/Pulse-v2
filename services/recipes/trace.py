@@ -96,6 +96,16 @@ def warehouse_operations(cur, farba: dict[str, Any]) -> list[dict[str, Any]]:
         return []
 
 
+def _lub_family(cur, farba):
+    try:
+        from services.magazyn_lub import lub_family_for_farba
+
+        return lub_family_for_farba(cur, farba)
+    except Exception:  # noqa: BLE001
+        return {"lub": [], "artworks": [], "others_on_stock": [], "others_total": 0,
+                "conflict": False, "ambiguous": False, "from_wykaz": False}
+
+
 def farba_trace(cur, farba_id: int, *, refresh_candidates: bool = False) -> dict[str, Any] | None:
     ensure_recipe_tables(cur)
     cur.execute("SELECT * FROM farby WHERE id=?", (farba_id,))
@@ -166,4 +176,5 @@ def farba_trace(cur, farba_id: int, *, refresh_candidates: bool = False) -> dict
         "composition_available": bool(link and recipe and recipe.get("current_version")),
         "link_status": (link or {}).get("status") or "unlinked",
         "substitutes": substitutes_for_farba(cur, farba_id),
+        "lub_family": _lub_family(cur, farba),
     }

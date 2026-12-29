@@ -436,8 +436,15 @@ def import_farby(
             )
             dodaj_operacje(cur, "przyjęcie", pantone, str(waga_val), polka, "", cur.lastrowid)
             count += 1
+        lub_msg = ""
+        try:
+            from services.magazyn_lub import link_warehouse_lub, lub_link_summary
+
+            lub_msg = " · " + lub_link_summary(link_warehouse_lub(cur))
+        except Exception:  # noqa: BLE001
+            pass
         conn.commit()
-        return RedirectResponse(f"/admin?success=Zaimportowano+{count}+farb", status_code=303)
+        return RedirectResponse(f"/admin?success={quote(f'Zaimportowano {count} farb' + lub_msg)}", status_code=303)
     except Exception as e:
         try:
             conn.rollback()

@@ -57,6 +57,9 @@ class MagazynImportReport:
     polki_imported: int = 0
     replaced: bool = True
     errors: list[str] = field(default_factory=list)
+    lub_filled: int = 0
+    lub_artwork_filled: int = 0
+    lub_conflicts: int = 0
 
     def as_text(self) -> str:
         parts = [
@@ -80,6 +83,10 @@ class MagazynImportReport:
             parts.append(f"puste={self.skipped_empty}")
         if self.skipped_status:
             parts.append(f"inny status={self.skipped_status}")
+        if self.lub_filled or self.lub_artwork_filled or self.lub_conflicts:
+            parts.append(
+                f"LUB+{self.lub_filled}/artwork+{self.lub_artwork_filled}/konflikty {self.lub_conflicts}"
+            )
         return " · ".join(parts)
 
 
@@ -548,6 +555,15 @@ def import_magazyn_excel(cur, content: bytes, *, imported_by: str = "admin") -> 
                 disposed_ops,
             )
 
+    try:
+        from services.magazyn_lub import link_warehouse_lub
+
+        wh = link_warehouse_lub(cur)
+        report.lub_filled = wh["lub_filled"]
+        report.lub_artwork_filled = wh["artwork_filled"]
+        report.lub_conflicts = wh["conflicts_count"]
+    except Exception:  # noqa: BLE001 - brak wykazu LUB nie blokuje importu magazynu
+        pass
     dodaj_operacje(
         cur,
         "import",

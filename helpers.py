@@ -252,7 +252,7 @@ def filtruj_farby(dane, search_field: str, search_value: str, filtr_alert: str, 
         if status and f["status"] != status:
             continue
         if search_value:
-            if search_field == "lub" and search_value.lower() not in (f["lub"] or "").lower():
+            if search_field == "lub" and search_value.lower() not in (f.get("_lub_search") or f["lub"] or "").lower() and search_value.lower().replace("lub", "").strip() not in (f.get("_lub_search") or "").lower():
                 continue
             elif search_field == "pantone" and search_value.lower() not in f["pantone"].lower():
                 continue
