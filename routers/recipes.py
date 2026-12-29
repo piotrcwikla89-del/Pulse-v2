@@ -37,7 +37,7 @@ from services.recipes.jobs import (
 from services.recipes.links import approve_link, link_history, unlink
 from services.recipes.queries import SORT_LABELS, STATUS_LABELS, list_recipes, recipe_detail, registry_counts
 from services.recipes.schema import ensure_recipe_tables
-from services.recipes.similarity import build_groups, set_threshold
+from services.recipes.similarity import rebuild_similarity, set_layer_thresholds, similarity_view
 from services.recipes.trace import farba_trace
 
 router = APIRouter()
@@ -114,11 +114,15 @@ async def admin_recipe_import_v2(
         conn.rollback()
         return RedirectResponse(f"/admin/receptury?error={exc}", status_code=303)
     m = summary.get("matching") or {}
+    layers = (summary.get("similarity") or {}).get("layers") or {}
     msg = (
         f"Import gotowy: {summary['recipes_new']} nowych receptur "
         f"(z historii {summary['recipes_from_history']}), {summary['versions_new']} nowych wersji składu, "
         f"{summary['history_new']} nowych dozowań. Magazyn: {m.get('auto', 0)} powiązanych automatycznie, "
-        f"{m.get('uncertain', 0)} niepewnych z sugestiami, {m.get('unlinked', 0)} bez powiązania."
+        f"{m.get('uncertain', 0)} niepewnych z sugestiami, {m.get('unlinked', 0)} bez powiązania. "
+        f"Podobieństwa przeliczone: {layers.get('identical', {}).get('groups', 0)} grup identycznych, "
+        f"{layers.get('substitute', {}).get('groups', 0)} zamiennych, "
+        f"{layers.get('similar', {}).get('groups', 0)} podobnych."
     )
     from urllib.parse import quote
     return RedirectResponse(f"/admin/receptury?success={quote(msg)}#kolejka", status_code=303)
@@ -129,14 +133,19 @@ def admin_recipe_rematch(request: Request, admin=Depends(require_admin), conn=De
     cur = conn.cursor()
     try:
         stats = rebuild_links(cur)
+        sim = rebuild_similarity(cur)
         conn.commit()
     except Exception as exc:  # noqa: BLE001
         conn.rollback()
         return RedirectResponse(f"/admin/receptury?error={exc}", status_code=303)
     from urllib.parse import quote
+    layers = sim.get("layers") or {}
     msg = (
         f"Przeliczono powiązania: {stats['auto']} automatycznych, {stats['uncertain']} niepewnych, "
-        f"{stats['unlinked']} bez powiązania, uzupełniono artworków: {stats.get('artwork_filled', 0)}."
+        f"{stats['unlinked']} bez powiązania, uzupełniono artworków: {stats.get('artwork_filled', 0)}. "
+        f"Podobieństwa: {layers.get('identical', {}).get('groups', 0)} grup identycznych, "
+        f"{layers.get('substitute', {}).get('groups', 0)} zamiennych, "
+        f"{layers.get('similar', {}).get('groups', 0)} podobnych."
     )
     return RedirectResponse(f"/admin/receptury?success={quote(msg)}#kolejka", status_code=303)
 
@@ -407,13 +416,54 @@ def admin_recipe_similarity(
     admin=Depends(require_admin),
     conn=Depends(get_db),
     warehouse_only: int = Query(0),
+    layer: str = Query("identical"),
+    page: int = Query(1),
+    success: str = Query(""),
+    error: str = Query(""),
 ):
+    # Widok tylko czyta cache grup; przeliczenie robi import / rematch / przycisk.
     cur = conn.cursor()
-    data = build_groups(cur, warehouse_only=bool(warehouse_only))
+    data = similarity_view(cur, warehouse_only=bool(warehouse_only), layer=layer, page=page)
     conn.commit()
     return render_template(
         "admin_recipe_similarity.html",
-        {"user": admin, "data": data, "warehouse_only": bool(warehouse_only)},
+        {
+            "user": admin,
+            "data": data,
+            "warehouse_only": bool(warehouse_only),
+            "success": success,
+            "error": error,
+        },
+    )
+
+
+@router.post("/admin/receptury/similarity/rebuild")
+def admin_recipe_similarity_rebuild(
+    request: Request,
+    admin=Depends(require_admin),
+    conn=Depends(get_db),
+    layer: str = Form("identical"),
+    warehouse_only: int = Form(0),
+):
+    from urllib.parse import quote
+
+    cur = conn.cursor()
+    try:
+        sim = rebuild_similarity(cur)
+        conn.commit()
+    except Exception as exc:  # noqa: BLE001
+        conn.rollback()
+        return RedirectResponse(f"/admin/receptury/similarity?error={quote(str(exc))}", status_code=303)
+    layers = sim.get("layers") or {}
+    msg = (
+        f"Przeliczono podobieństwa ({sim.get('duration_s', 0)} s, {sim.get('pairs_compared', 0)} porównań): "
+        f"{layers.get('identical', {}).get('groups', 0)} grup identycznych, "
+        f"{layers.get('substitute', {}).get('groups', 0)} zamiennych, "
+        f"{layers.get('similar', {}).get('groups', 0)} podobnych."
+    )
+    return RedirectResponse(
+        f"/admin/receptury/similarity?layer={layer}&warehouse_only={warehouse_only}&success={quote(msg)}",
+        status_code=303,
     )
 
 
@@ -422,12 +472,21 @@ def admin_recipe_similarity_threshold(
     request: Request,
     admin=Depends(require_admin),
     conn=Depends(get_db),
-    threshold: float = Form(97),
+    substitute: float = Form(99.5),
+    similar: float = Form(98.5),
 ):
+    from urllib.parse import quote
+
     cur = conn.cursor()
-    set_threshold(cur, threshold)
-    conn.commit()
-    return RedirectResponse("/admin/receptury/similarity", status_code=303)
+    try:
+        set_layer_thresholds(cur, substitute=substitute, similar=similar)
+        sim = rebuild_similarity(cur)
+        conn.commit()
+    except Exception as exc:  # noqa: BLE001
+        conn.rollback()
+        return RedirectResponse(f"/admin/receptury/similarity?error={quote(str(exc))}", status_code=303)
+    msg = f"Zapisano progi warstw i przeliczono grupy ({sim.get('duration_s', 0)} s)."
+    return RedirectResponse(f"/admin/receptury/similarity?success={quote(msg)}", status_code=303)
 
 
 @router.get("/admin/receptury/{recipe_id}")

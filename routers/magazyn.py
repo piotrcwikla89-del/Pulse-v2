@@ -523,6 +523,8 @@ def magazyn_dashboard_view(request: Request, user=Depends(require_auth), conn=De
             "counts": [t.get("ile", 0) for t in top_farby],
         },
     }
+    from services.recipes.similarity import similarity_dashboard
+
     return render_template(
         "magazyn_dashboard.html",
         {
@@ -530,6 +532,7 @@ def magazyn_dashboard_view(request: Request, user=Depends(require_auth), conn=De
             "history": history,
             "top_farby": top_farby,
             "charts": charts,
+            "similarity": similarity_dashboard(cur),
             "user": {"username": user["username"], "role": user["role"]},
         },
     )

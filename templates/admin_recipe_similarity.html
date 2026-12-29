@@ -5,43 +5,105 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Podobieństwo receptur</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
     <link rel="stylesheet" href="/static/app-modern.css">
 </head>
 <body class="bg-light">
 <div class="container mt-4 mb-5">
     <a href="/admin/receptury" class="btn btn-secondary btn-sm mb-3">Wróć</a>
     <h1>Podobieństwo składów</h1>
-    <p class="text-muted">Metryka Total Variation na kodach składników. Różne nazwy pozostają osobnymi recepturami. Próg {{ data.threshold }}%, complete-linkage.</p>
-    <form method="post" action="/admin/receptury/similarity/threshold" class="row g-2 mb-3">
-        <div class="col-md-3"><input class="form-control" type="number" step="0.1" name="threshold" value="{{ data.threshold }}"></div>
-        <div class="col-md-3"><button class="btn btn-outline-primary">Zapisz próg</button></div>
-        <div class="col-md-6">
-            <a class="btn btn-outline-dark" href="/admin/receptury/similarity?warehouse_only=0">Wszystkie receptury</a>
-            <a class="btn btn-outline-dark" href="/admin/receptury/similarity?warehouse_only=1">Tylko powiązane z zapasem</a>
-        </div>
-    </form>
-    <p>Grupy: <strong>{{ data.group_count }}</strong> · receptury w grupach: <strong>{{ data.recipe_count }}</strong>
-        {% if warehouse_only %}
-        · masa grup: {{ data.warehouse_mass_covered }} kg / {{ data.warehouse_mass_total }} kg ({{ data.warehouse_mass_pct }}%)
-        {% endif %}
+    <p class="text-muted">
+        Model warstwowy: identyczne 100% · praktycznie zamienne ≥ {{ data.thresholds.substitute }}% ·
+        podobne ≥ {{ data.thresholds.similar }}%. Zawsze ten sam zestaw składników;
+        składnik ≤ 2% zmieniający się ponad dwukrotnie wypada z warstwy „zamienne”.
+        Grupy przeliczane są po imporcie i przeliczeniu powiązań — ta strona tylko je pokazuje.
+        {% if data.computed_at %}Ostatnie przeliczenie: <strong>{{ data.computed_at }}</strong>.{% else %}
+        <strong>Grupy nie były jeszcze przeliczone</strong> — kliknij „Przelicz podobieństwa”.{% endif %}
     </p>
+
+    {% if success %}<div class="alert alert-success">{{ success }}</div>{% endif %}
+    {% if error %}<div class="alert alert-danger">{{ error }}</div>{% endif %}
+
+    <div class="d-flex flex-wrap gap-2 mb-3">
+        <form method="post" action="/admin/receptury/similarity/rebuild">
+            <input type="hidden" name="layer" value="{{ data.layer }}">
+            <input type="hidden" name="warehouse_only" value="{{ 1 if warehouse_only else 0 }}">
+            <button class="btn btn-primary btn-sm"><i class="fas fa-rotate"></i> Przelicz podobieństwa</button>
+        </form>
+        <a class="btn btn-sm {{ 'btn-dark' if not warehouse_only else 'btn-outline-dark' }}"
+           href="/admin/receptury/similarity?layer={{ data.layer }}&warehouse_only=0">Wszystkie receptury</a>
+        <a class="btn btn-sm {{ 'btn-dark' if warehouse_only else 'btn-outline-dark' }}"
+           href="/admin/receptury/similarity?layer={{ data.layer }}&warehouse_only=1">Tylko powiązane z zapasem</a>
+    </div>
+
+    <div class="row g-2 mb-3">
+        {% for name in ['identical', 'substitute', 'similar'] %}
+        <div class="col-md-4">
+            <a href="/admin/receptury/similarity?layer={{ name }}&warehouse_only={{ 1 if warehouse_only else 0 }}"
+               class="card text-decoration-none {{ 'border-primary' if data.layer == name else '' }}">
+                <div class="card-body py-2">
+                    <strong>{{ data.layer_labels[name] }}</strong><br>
+                    <span class="text-muted">
+                        {{ data.counts[name].groups }} grup · {{ data.counts[name].members }} receptur ·
+                        {{ data.counts[name].kg }} kg · {{ data.counts[name].buckets }} wiader
+                    </span>
+                </div>
+            </a>
+        </div>
+        {% endfor %}
+    </div>
+    <p class="text-muted small">Warstwy są zagnieżdżone: grupa identyczna występuje też w warstwach niższych.</p>
+
+    <form method="post" action="/admin/receptury/similarity/threshold" class="row g-2 mb-3 align-items-end">
+        <div class="col-md-3">
+            <label class="form-label small mb-0">Próg „zamienne” %</label>
+            <input class="form-control" type="number" step="0.1" min="0" max="100" name="substitute" value="{{ data.thresholds.substitute }}">
+        </div>
+        <div class="col-md-3">
+            <label class="form-label small mb-0">Próg „podobne” %</label>
+            <input class="form-control" type="number" step="0.1" min="0" max="100" name="similar" value="{{ data.thresholds.similar }}">
+        </div>
+        <div class="col-md-3"><button class="btn btn-outline-primary">Zapisz progi i przelicz</button></div>
+    </form>
+
+    <p>Warstwa <strong>{{ data.layer_labels[data.layer] }}</strong>: {{ data.group_count }} grup
+        {% if data.groups %}· pokazane {{ data.shown_from }}–{{ data.shown_to }}{% if data.omitted %}, pominięto {{ data.omitted }} (następna strona){% endif %}{% endif %}
+        · sortowanie po kg na stanie.</p>
+
     {% for g in data.groups %}
     <div class="card mb-2">
         <div class="card-body">
-            <strong>Grupa {{ loop.index }}</strong> · {{ g.size }} receptur
-            {% if warehouse_only %} · {{ g.kg }} kg · {{ g.warehouse_batches }} partii magazynowych{% endif %}
+            <strong>Grupa</strong> · {{ g.size }} receptur · min. podobieństwo {{ '%.2f'|format(g.min_score) }}%
+            · {{ g.kg }} kg · {{ g.buckets }} wiader
             <ul class="mb-0 mt-2">
                 {% for m in g.members %}
-                <li><a href="/admin/receptury/{{ m.recipe_id }}"><code>{{ m.source_name }}</code></a>
-                    {% if warehouse_only %} — {{ m.kg }} kg / {{ m.batches }} partii{% endif %}
+                <li>
+                    <a href="/admin/receptury/{{ m.recipe_id }}"><code>{{ m.source_name }}</code></a>
+                    {% if m.is_reference %}<span class="badge bg-secondary">odniesienie</span>{% endif %}
+                    — {{ m.kg }} kg / {{ m.buckets }} wiader
+                    {% if m.diffs %}
+                    <br><small class="text-muted">różnice względem {{ g.reference_name }}:
+                        {% for d in m.diffs %}{{ d.name }}: {{ d.ref_pct }}% → {{ d.pct }}%{% if not loop.last %}; {% endif %}{% endfor %}
+                    </small>
+                    {% endif %}
                 </li>
                 {% endfor %}
             </ul>
         </div>
     </div>
     {% else %}
-    <p class="text-muted">Brak grup powyżej progu. Rejestr może być pusty albo składy są poniżej progu.</p>
+    <p class="text-muted">Brak grup w tej warstwie{% if warehouse_only %} powiązanych z zapasem{% endif %}.
+        Jeśli grupy nie były przeliczane, kliknij „Przelicz podobieństwa”.</p>
     {% endfor %}
+
+    <div class="d-flex gap-2 mt-3">
+        {% if data.has_prev %}
+        <a class="btn btn-outline-dark btn-sm" href="/admin/receptury/similarity?layer={{ data.layer }}&warehouse_only={{ 1 if warehouse_only else 0 }}&page={{ data.page - 1 }}">← Poprzednia strona</a>
+        {% endif %}
+        {% if data.has_next %}
+        <a class="btn btn-outline-dark btn-sm" href="/admin/receptury/similarity?layer={{ data.layer }}&warehouse_only={{ 1 if warehouse_only else 0 }}&page={{ data.page + 1 }}">Następna strona (pominięto {{ data.omitted }}) →</a>
+        {% endif %}
+    </div>
 </div>
 </body>
 </html>
