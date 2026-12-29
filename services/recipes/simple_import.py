@@ -28,6 +28,7 @@ from services.recipes.identity import (
 )
 from services.recipes.parse import COMPOSITION_TYPES, group_compositions, parse_file, stamp_history_fingerprints
 from services.recipes.schema import ensure_recipe_tables
+from services.recipes.similarity import rebuild_similarity
 from time_utils import local_datetime_str
 
 TYPE_LABELS = {
@@ -311,6 +312,8 @@ def import_files(cur, files: list[tuple[str, bytes]], *, actor: str, rematch: bo
     }
     if rematch:
         summary["matching"] = rebuild_links(cur)
+        # Grupy podobieństwa liczymy tu (po imporcie), nie w widoku GET.
+        summary["similarity"] = rebuild_similarity(cur)
     cur.execute(
         "UPDATE recipe_import_batches SET records_new=?, records_skipped=?, summary_json=?, report_json=? WHERE id=?",
         (summary["recipes_new"] + summary["versions_new"] + summary["history_new"],

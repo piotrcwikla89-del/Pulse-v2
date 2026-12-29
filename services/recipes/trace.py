@@ -14,6 +14,7 @@ from services.recipes.matching import (
 )
 from services.recipes.queries import recipe_detail
 from services.recipes.schema import ensure_recipe_tables
+from services.recipes.similarity import substitutes_for_farba
 
 
 def _plan_artwork_tokens(plan: dict[str, Any]) -> set[str]:
@@ -164,4 +165,5 @@ def farba_trace(cur, farba_id: int, *, refresh_candidates: bool = False) -> dict
         "operations": warehouse_operations(cur, farba),
         "composition_available": bool(link and recipe and recipe.get("current_version")),
         "link_status": (link or {}).get("status") or "unlinked",
+        "substitutes": substitutes_for_farba(cur, farba_id),
     }

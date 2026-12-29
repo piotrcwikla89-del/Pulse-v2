@@ -88,6 +88,54 @@
         </div>
     </div>
 
+    <div class="section-label">Podobieństwa receptur</div>
+    <div class="card chart-card mb-4">
+        <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+            <span><i class="fas fa-clone"></i> Podobieństwa receptur</span>
+            <span class="small text-muted">
+                {% if similarity.computed_at %}przeliczono {{ similarity.computed_at }}{% endif %}
+                <a class="btn btn-sm btn-outline-primary ms-2" href="/admin/receptury/similarity">Pełny widok podobieństwa</a>
+            </span>
+        </div>
+        <div class="card-body">
+            {% if similarity.has_cache %}
+            <div class="row g-3 mb-3">
+                {% for layer in ['identical', 'substitute', 'similar'] %}
+                <div class="col-12 col-md-4">
+                    <div class="card ink-kpi h-100">
+                        <div class="label">{{ similarity.layer_labels[layer] }}</div>
+                        <div class="value">{{ similarity.counts[layer].groups }} grup</div>
+                        <div class="hint">{{ similarity.counts[layer].members }} receptur · {{ similarity.counts[layer].kg }} kg na stanie · {{ similarity.counts[layer].buckets }} wiader</div>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+            {% if similarity.top_identical %}
+            <h6 class="mb-2">Identyczne składy na kilku półkach — potencjał konsolidacji {{ similarity.consolidation_kg }} kg</h6>
+            <div class="table-responsive">
+                <table class="table table-sm align-middle mb-0">
+                    <thead><tr><th>Receptury o identycznym składzie</th><th>Półki</th><th class="text-end">Wiadra</th><th class="text-end">Kg</th><th class="text-end">Do konsolidacji</th></tr></thead>
+                    <tbody>
+                    {% for g in similarity.top_identical %}
+                        <tr>
+                            <td>{{ g.members | join(' · ') }}</td>
+                            <td>{{ g.shelves | join(', ') }}</td>
+                            <td class="text-end">{{ g.buckets }}</td>
+                            <td class="text-end">{{ g.kg }}</td>
+                            <td class="text-end">{{ g.consolidation_kg }} kg</td>
+                        </tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% endif %}
+            {% else %}
+            <p class="mb-2">Brak przeliczonych podobieństw. Przelicz je w widoku podobieństwa albo po imporcie plików dyspensera.</p>
+            <a class="btn btn-sm btn-primary" href="/admin/receptury/similarity">Przelicz podobieństwa</a>
+            {% endif %}
+        </div>
+    </div>
+
     <div class="row g-3 mb-3">
         <div class="col-lg-4">
             <div class="card chart-card h-100">

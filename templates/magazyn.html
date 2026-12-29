@@ -513,6 +513,28 @@
         }
         html += `</section></div>`;
 
+        const subs = data.substitutes || {};
+        html += `<section class="stock-trace-card mt-3"><h6>Potencjalne zamienniki (${subs.total || 0})</h6>`;
+        if (!subs.linked) {
+            html += `<p class="stock-trace-empty">Pozycja nie ma powiązanej receptury — zamienniki pojawią się po powiązaniu.</p>`;
+        } else if ((subs.items || []).length) {
+            html += `<div class="table-responsive"><table class="comp-table">
+                <thead><tr><th>Półka</th><th>Farba</th><th>Artwork</th><th>Waga</th><th>Status</th><th>Receptura</th><th>Podobieństwo</th></tr></thead>
+                <tbody>${subs.items.map(s => `<tr>
+                    <td><strong>${escapeHtml(s.polka || '—')}</strong></td>
+                    <td>${escapeHtml(s.pantone)}${s.same_recipe ? ' <span class="badge bg-success">ta sama receptura</span>' : ''}</td>
+                    <td>${escapeHtml(s.artwork || '—')}</td>
+                    <td>${escapeHtml(s.waga)} kg</td>
+                    <td>${escapeHtml(s.status === 'w_uzyciu' ? 'w użyciu' : 'dostępna')}</td>
+                    <td><code>${escapeHtml(s.recipe_name)}</code></td>
+                    <td><strong>${escapeHtml(s.score)}%</strong><div class="small text-muted">${escapeHtml(s.layer_label)}</div></td>
+                </tr>`).join('')}</tbody></table></div>`;
+            if (subs.omitted) html += `<div class="small text-muted mt-2">…i jeszcze ${escapeHtml(subs.omitted)} pozycji o niższym podobieństwie.</div>`;
+        } else {
+            html += `<p class="stock-trace-empty">Brak zamienników na stanie dla tej receptury.</p>`;
+        }
+        html += `</section>`;
+
         if (data.can_link) {
             html += `<section class="stock-trace-card mt-3"><h6>Kandydaci i powiązanie</h6>`;
             if (link) {

@@ -343,16 +343,57 @@ def create_recipe_tables(cur, execute) -> None:
         )
         """,
     )
+    # Podobieństwo v2: cache grup warstwowych (identyczne/zamienne/podobne),
+    # przeliczany po imporcie/przeliczeniu powiązań, widok tylko czyta.
+    execute(
+        cur,
+        f"""
+        CREATE TABLE IF NOT EXISTS recipe_similarity_groups (
+            id {pk},
+            layer TEXT NOT NULL,
+            min_score REAL NOT NULL,
+            member_count INTEGER NOT NULL DEFAULT 0,
+            warehouse_kg REAL NOT NULL DEFAULT 0,
+            warehouse_buckets INTEGER NOT NULL DEFAULT 0,
+            computed_at TEXT
+        )
+        """,
+    )
+    execute(
+        cur,
+        f"""
+        CREATE TABLE IF NOT EXISTS recipe_similarity_members (
+            id {pk},
+            group_id INTEGER NOT NULL,
+            recipe_id INTEGER NOT NULL,
+            source_name TEXT NOT NULL,
+            is_reference INTEGER NOT NULL DEFAULT 0,
+            warehouse_kg REAL NOT NULL DEFAULT 0,
+            warehouse_buckets INTEGER NOT NULL DEFAULT 0,
+            diffs_json TEXT,
+            UNIQUE(group_id, recipe_id)
+        )
+        """,
+    )
+    execute(cur, "CREATE INDEX IF NOT EXISTS idx_similarity_groups_layer ON recipe_similarity_groups(layer, warehouse_kg)")
+    execute(cur, "CREATE INDEX IF NOT EXISTS idx_similarity_members_group ON recipe_similarity_members(group_id)")
     execute(cur, "CREATE INDEX IF NOT EXISTS idx_physical_checks_pending ON recipe_physical_checks(status, farba_id)")
     execute(cur, "CREATE INDEX IF NOT EXISTS idx_recipes_normalized ON recipes(normalized_name)")
     execute(cur, "CREATE INDEX IF NOT EXISTS idx_recipes_color ON recipes(color_code)")
-    execute(cur, "SELECT value FROM recipe_settings WHERE key=?", ("similarity_threshold",))
-    if not cur.fetchone():
-        execute(
-            cur,
-            "INSERT INTO recipe_settings (key, value) VALUES (?, ?)",
-            ("similarity_threshold", "97"),
-        )
+    # Stary pojedynczy próg zostaje w bazie (bez psucia danych), model v2
+    # używa progów warstw: zamienne >= 99,5%, podobne >= 98,5%.
+    for key, value in (
+        ("similarity_threshold", "97"),
+        ("similarity_layer_substitute", "99.5"),
+        ("similarity_layer_similar", "98.5"),
+    ):
+        execute(cur, "SELECT value FROM recipe_settings WHERE key=?", (key,))
+        if not cur.fetchone():
+            execute(
+                cur,
+                "INSERT INTO recipe_settings (key, value) VALUES (?, ?)",
+                (key, value),
+            )
 
 
 def ensure_recipe_tables(cur) -> None:
