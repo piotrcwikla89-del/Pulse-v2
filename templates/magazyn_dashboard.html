@@ -88,133 +88,59 @@
         </div>
     </div>
 
-    <div class="section-label">Podobieństwa receptur</div>
-    <div class="card chart-card sim-card mb-4" id="sim-section">
+    <div class="section-label">Wymienność farb</div>
+    <div class="card chart-card sim-card sim-panel mb-4" id="sim-section">
         <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
-            <span><i class="fas fa-clone"></i> Podobieństwa receptur</span>
+            <span><i class="fas fa-clone"></i> Wymienność farb (żywy magazyn)</span>
             <span class="small text-muted">
-                {% if similarity.computed_at %}przeliczono {{ similarity.computed_at }}{% endif %}
-                <a class="btn btn-sm btn-outline-primary ms-2" href="/admin/receptury/similarity">Pełny widok podobieństwa</a>
+                tylko pozycje na stanie: dostępne i w użyciu, waga &gt; 0
+                {% if similarity.computed_at %}· przeliczono {{ similarity.computed_at }}{% endif %}
             </span>
         </div>
         <div class="card-body">
             {% if similarity.has_cache %}
-            <div class="row g-3 mb-3">
-                <div class="col-6 col-xl-3">
-                    <div class="card ink-kpi tone-info h-100">
-                        <div class="label"><i class="fas fa-layer-group"></i> Grupy z zapasem</div>
-                        <div class="value">{{ similarity.kpi.groups_with_stock }}</div>
-                        <div class="hint">grup podobnych receptur na stanie</div>
+            <div class="sim-panel-main">
+                <div class="sim-panel-big">
+                    <div class="sim-panel-number">{{ similarity.total_with_substitute['items'] }}<span class="sim-panel-of"> / {{ similarity.live_total }}</span></div>
+                    <div class="sim-panel-caption">
+                        pozycji na stanie ma zamiennik na stanie
+                        ({{ similarity.with_substitute_pct }}% · {{ similarity.total_with_substitute.kg }} kg)
+                    </div>
+                    <div class="sim-panel-hint">
+                        powiązanych z recepturą: {{ similarity.live_linked }}
+                        {% if similarity.live_unlinked %}· bez receptury: {{ similarity.live_unlinked }}{% endif %}
+                        · grup z zapasem: {{ similarity.groups_with_stock }}
+                    </div>
+                    <a href="/magazyn/podobienstwa" class="btn btn-primary btn-lg sim-panel-cta">
+                        <i class="fas fa-magnifying-glass-chart"></i> Otwórz podobieństwa — głębsza analiza
+                    </a>
+                </div>
+                <div class="sim-panel-layers">
+                    {% for layer in ['identical', 'substitute', 'similar'] %}
+                    <div class="sim-panel-layer sim-panel-layer-{{ layer }}">
+                        <span class="sim-badge sim-badge-{{ layer }}">{{ similarity.layer_short_labels[layer] }}</span>
+                        <span class="sim-panel-layer-value">{{ similarity.with_substitute[layer]['items'] }} poz. · {{ similarity.with_substitute[layer].kg }} kg</span>
+                        <span class="sim-panel-layer-bar"><span style="width: {{ (100 * similarity.with_substitute[layer]['items'] / similarity.total_with_substitute['items']) if similarity.total_with_substitute['items'] else 0 }}%"></span></span>
+                    </div>
+                    {% endfor %}
+                    <div class="sim-panel-consolidation">
+                        <i class="fas fa-compress-arrows-alt"></i>
+                        Potencjał konsolidacji grup identycznych:
+                        <strong>{{ similarity.consolidation_kg }} kg</strong>
+                        <span class="text-muted">(masa poza największym wiadrem)</span>
                     </div>
                 </div>
-                <div class="col-6 col-xl-3">
-                    <div class="card ink-kpi tone-ok h-100">
-                        <div class="label"><i class="fas fa-equals"></i> Identyczne składy</div>
-                        <div class="value">{{ similarity.kpi.identical_kg }} kg</div>
-                        <div class="hint">{{ similarity.kpi.identical_buckets }} wiader · {{ similarity.counts.identical.groups }} grup</div>
-                    </div>
-                </div>
-                <div class="col-6 col-xl-3">
-                    <div class="card ink-kpi tone-mass h-100">
-                        <div class="label"><i class="fas fa-compress-arrows-alt"></i> Potencjał konsolidacji</div>
-                        <div class="value">{{ similarity.kpi.consolidation_kg }} kg</div>
-                        <div class="hint">masa poza największym wiadrem grup identycznych</div>
-                    </div>
-                </div>
-                <div class="col-6 col-xl-3">
-                    <div class="card ink-kpi tone-scrap h-100">
-                        <div class="label"><i class="fas fa-recycle"></i> Zutylizowane z zamiennikiem</div>
-                        <div class="value">{{ similarity.kpi.disposed_with_substitute }}</div>
-                        <div class="hint">z {{ similarity.kpi.disposed_total }} zutylizowanych · {{ similarity.kpi.disposed_with_substitute_kg }} kg miało zamiennik na stanie</div>
-                    </div>
-                </div>
             </div>
-
-            <div class="sim-layers" role="group" aria-label="Filtr warstwy podobieństwa">
-                <button type="button" class="sim-layer is-active" data-sim-layer="all">
-                    <span class="sim-layer-name">Wszystkie warstwy</span>
-                    <span class="sim-layer-meta">{{ similarity.payload.groups_total }} grup</span>
-                </button>
-                {% for layer in ['identical', 'substitute', 'similar'] %}
-                <button type="button" class="sim-layer sim-layer-{{ layer }}" data-sim-layer="{{ layer }}">
-                    <span class="sim-layer-name">{{ similarity.layer_labels[layer] }}</span>
-                    <span class="sim-layer-meta">{{ similarity.counts[layer].groups }} grup · {{ similarity.counts[layer].kg }} kg · {{ similarity.counts[layer].buckets }} wiader</span>
-                    <span class="sim-layer-bar"><span style="width: {{ (100 * similarity.counts[layer].kg / similarity.counts.similar.kg) if similarity.counts.similar.kg else 0 }}%"></span></span>
-                </button>
-                {% endfor %}
-            </div>
-
-            <div class="sim-tabs" role="tablist" aria-label="Widok podobieństw">
-                <button type="button" class="sim-tab is-active" data-sim-tab="groups" role="tab">
-                    <i class="fas fa-object-group"></i> Grupy receptur
-                </button>
-                <button type="button" class="sim-tab" data-sim-tab="disposed" role="tab">
-                    <i class="fas fa-recycle"></i> Zutylizowane z zamiennikiem
-                    <span class="badge bg-secondary">{{ similarity.kpi.disposed_with_substitute }}</span>
-                </button>
-            </div>
-
-            <div class="sim-filters">
-                <label class="sim-filter sim-filter-search">
-                    <span>Szukaj</span>
-                    <input type="search" id="sim-search" class="form-control form-control-sm"
-                           placeholder="nazwa, artwork, półka…" autocomplete="off">
-                </label>
-                <label class="sim-filter" data-sim-group-only>
-                    <span>Status pozycji</span>
-                    <select id="sim-status" class="form-select form-select-sm">
-                        <option value="all">Wszystkie</option>
-                        <option value="stock">Na stanie</option>
-                        <option value="inuse">W użyciu</option>
-                        <option value="disposed">Zutylizowane z zamiennikiem</option>
-                    </select>
-                </label>
-                <label class="sim-filter">
-                    <span>Min. masa [kg]</span>
-                    <input type="number" id="sim-min-kg" class="form-control form-control-sm"
-                           min="0" step="0.5" placeholder="0">
-                </label>
-                <label class="sim-filter" data-sim-group-only>
-                    <span>Min. wiader</span>
-                    <input type="number" id="sim-min-buckets" class="form-control form-control-sm"
-                           min="0" step="1" placeholder="0">
-                </label>
-                <label class="sim-filter">
-                    <span>Sortowanie</span>
-                    <select id="sim-sort" class="form-select form-select-sm">
-                        <option value="kg">Masa na stanie</option>
-                        <option value="score">Podobieństwo</option>
-                        <option value="buckets">Liczba wiader</option>
-                        <option value="consolidation">Potencjał konsolidacji</option>
-                        <option value="disposed">Masa zutylizowana</option>
-                    </select>
-                </label>
-                <button type="button" class="btn btn-sm btn-outline-secondary sim-reset" id="sim-reset">
-                    <i class="fas fa-undo"></i> Wyczyść filtry
-                </button>
-            </div>
-
-            <div class="sim-results-info" id="sim-results-info" aria-live="polite"></div>
-            <div class="sim-grid" id="sim-results"></div>
-            <div class="sim-empty d-none" id="sim-empty">
-                <i class="fas fa-search"></i>
-                <p>Brak wyników dla wybranych filtrów.</p>
-                <button type="button" class="btn btn-sm btn-outline-primary" id="sim-empty-reset">Wyczyść filtry</button>
-            </div>
-            <div class="text-center mt-3">
-                <button type="button" class="btn btn-sm btn-outline-primary d-none" id="sim-more">Pokaż więcej</button>
-            </div>
-            {% if similarity.payload.groups_shown < similarity.payload.groups_total %}
-            <p class="small text-muted mt-2 mb-0">
-                Pokazano {{ similarity.payload.groups_shown }} z {{ similarity.payload.groups_total }} grup
-                (najpierw z zapasem i największą masą) — pełna lista w widoku podobieństwa.
-            </p>
-            {% endif %}
             {% else %}
             <div class="sim-empty">
                 <i class="fas fa-clone"></i>
-                <p>Brak przeliczonych podobieństw. Przelicz je w widoku podobieństwa albo po imporcie plików dyspensera.</p>
-                <a class="btn btn-sm btn-primary" href="/admin/receptury/similarity">Przelicz podobieństwa</a>
+                <p>Brak przeliczonych podobieństw. Przelicz je w panelu receptur albo po imporcie plików dyspensera.</p>
+                <a class="btn btn-primary btn-lg sim-panel-cta" href="/admin/receptury/similarity">
+                    <i class="fas fa-rotate"></i> Przelicz podobieństwa w panelu receptur
+                </a>
+                <a class="btn btn-outline-primary btn-lg sim-panel-cta" href="/magazyn/podobienstwa">
+                    <i class="fas fa-magnifying-glass-chart"></i> Otwórz podobieństwa
+                </a>
             </div>
             {% endif %}
         </div>
@@ -572,211 +498,6 @@
             }
         });
     }
-})();
-</script>
-<script type="application/json" id="sim-data">{{ {'groups': similarity.groups, 'disposed': similarity.disposed}|tojson }}</script>
-<script>
-(() => {
-    const dataEl = document.getElementById('sim-data');
-    const resultsEl = document.getElementById('sim-results');
-    if (!dataEl || !resultsEl) return;
-    const data = JSON.parse(dataEl.textContent);
-    const PAGE = 24;
-    const state = { tab: 'groups', layer: 'all', shown: PAGE };
-    const fmt = (n) => Number(n || 0).toLocaleString('pl-PL', { maximumFractionDigits: 1 });
-    const fmtScore = (n) => Number(n || 0).toLocaleString('pl-PL', { minimumFractionDigits: 1, maximumFractionDigits: 2 });
-
-    const el = (tag, cls, text) => {
-        const node = document.createElement(tag);
-        if (cls) node.className = cls;
-        if (text !== undefined) node.textContent = text;
-        return node;
-    };
-    const badge = (layer, label, score) => {
-        const b = el('span', `sim-badge sim-badge-${layer}`, `${label} · ${fmtScore(score)}%`);
-        return b;
-    };
-    const shelfChips = (shelves) => {
-        const wrap = el('span', 'sim-shelves');
-        (shelves || []).slice(0, 8).forEach((s) => wrap.append(el('span', 'sim-shelf', s)));
-        if ((shelves || []).length > 8) wrap.append(el('span', 'sim-shelf', `+${shelves.length - 8}`));
-        return wrap;
-    };
-
-    const groupCard = (g) => {
-        const card = el('article', `sim-group sim-group-${g.layer}`);
-        const head = el('div', 'sim-group-head');
-        head.append(badge(g.layer, g.layer_label, g.min_score));
-        head.append(el('span', 'sim-group-size', `${g.size} receptur`));
-        card.append(head);
-
-        const members = el('ul', 'sim-members');
-        g.members.forEach((m) => {
-            const li = el('li');
-            li.append(el('span', 'sim-member-name', m.name));
-            const meta = [];
-            if (m.buckets) meta.push(`${fmt(m.kg)} kg · ${m.buckets} wiad.`);
-            if (m.disposed_buckets) meta.push(`zutyl. ${fmt(m.disposed_kg)} kg`);
-            li.append(el('span', 'sim-member-meta', meta.join(' · ') || 'brak pozycji'));
-            members.append(li);
-        });
-        card.append(members);
-
-        if (g.shelves.length) {
-            const row = el('div', 'sim-row');
-            row.append(el('span', 'sim-row-label', 'Półki'));
-            row.append(shelfChips(g.shelves));
-            card.append(row);
-        }
-
-        const total = g.kg + g.disposed_kg;
-        if (total > 0) {
-            const bar = el('div', 'sim-mass-bar');
-            bar.title = `Na stanie ${fmt(g.kg)} kg · zutylizowane ${fmt(g.disposed_kg)} kg`;
-            const stockPart = el('span', 'sim-mass-stock');
-            stockPart.style.width = `${Math.round((g.kg / total) * 100)}%`;
-            const dispPart = el('span', 'sim-mass-disposed');
-            dispPart.style.width = `${100 - Math.round((g.kg / total) * 100)}%`;
-            bar.append(stockPart, dispPart);
-            card.append(bar);
-        }
-
-        const stats = el('div', 'sim-stats');
-        const stat = (label, value) => {
-            const s = el('span', 'sim-stat');
-            s.append(el('strong', '', value), el('small', '', label));
-            return s;
-        };
-        stats.append(stat('na stanie', `${fmt(g.kg)} kg`));
-        stats.append(stat('wiader', String(g.buckets)));
-        if (g.in_use_buckets) stats.append(stat('w użyciu', `${g.in_use_buckets} wiad.`));
-        if (g.disposed_buckets) stats.append(stat('zutylizowane', `${fmt(g.disposed_kg)} kg`));
-        if (g.consolidation_kg > 0) stats.append(stat('konsolidacja', `${fmt(g.consolidation_kg)} kg`));
-        card.append(stats);
-
-        if (g.max_deviation && g.max_deviation.pp > 0) {
-            card.append(el('div', 'sim-deviation',
-                `Maks. odchylenie składnika: ${g.max_deviation.ingredient} ${fmtScore(g.max_deviation.pp)} p.p.`));
-        }
-        if (g.has_disposed_substitute) {
-            card.append(el('div', 'sim-flag', 'Zutylizowane pozycje z tej grupy mają zamiennik na stanie'));
-        }
-        return card;
-    };
-
-    const disposedCard = (d) => {
-        const card = el('article', `sim-group sim-group-${d.layer}`);
-        const head = el('div', 'sim-group-head');
-        head.append(badge(d.layer, d.layer_label, d.score));
-        head.append(el('span', 'sim-group-size', `${fmt(d.waga)} kg zutylizowane`));
-        card.append(head);
-        const flow = el('div', 'sim-flow');
-        const from = el('div', 'sim-flow-item is-disposed');
-        from.append(el('strong', '', d.pantone || d.recipe_name));
-        from.append(el('small', '', `${d.recipe_name}${d.artwork ? ' · artwork ' + d.artwork : ''} · półka ${d.polka || '—'}`));
-        const arrow = el('div', 'sim-flow-arrow', '→');
-        const sub = d.substitute;
-        const to = el('div', 'sim-flow-item is-stock');
-        to.append(el('strong', '', sub.pantone || sub.recipe_name));
-        to.append(el('small', '',
-            `${sub.recipe_name}${sub.artwork ? ' · artwork ' + sub.artwork : ''} · półka ${sub.polka || '—'} · ${fmt(sub.waga)} kg · ${sub.status === 'w_uzyciu' ? 'w użyciu' : 'dostępna'}`));
-        flow.append(from, arrow, to);
-        card.append(flow);
-        return card;
-    };
-
-    const filters = () => ({
-        q: document.getElementById('sim-search').value.trim().toLowerCase(),
-        status: document.getElementById('sim-status').value,
-        minKg: parseFloat(document.getElementById('sim-min-kg').value) || 0,
-        minBuckets: parseInt(document.getElementById('sim-min-buckets').value, 10) || 0,
-        sort: document.getElementById('sim-sort').value,
-    });
-
-    const sorters = {
-        kg: (a, b) => b.kg - a.kg,
-        score: (a, b) => (b.min_score ?? b.score) - (a.min_score ?? a.score),
-        buckets: (a, b) => b.buckets - a.buckets,
-        consolidation: (a, b) => b.consolidation_kg - a.consolidation_kg,
-        disposed: (a, b) => (b.disposed_kg ?? b.waga) - (a.disposed_kg ?? a.waga),
-    };
-
-    const apply = () => {
-        const f = filters();
-        let items;
-        if (state.tab === 'disposed') {
-            items = data.disposed.filter((d) =>
-                (state.layer === 'all' || d.layer === state.layer) &&
-                (!f.q || d.search.includes(f.q)) &&
-                d.waga >= f.minKg);
-            items.sort(f.sort === 'kg' || f.sort === 'disposed'
-                ? (a, b) => b.waga - a.waga
-                : (a, b) => b.score - a.score);
-        } else {
-            items = data.groups.filter((g) => {
-                if (state.layer !== 'all' && g.layer !== state.layer) return false;
-                if (f.q && !g.search.includes(f.q)) return false;
-                if (g.kg < f.minKg || g.buckets < f.minBuckets) return false;
-                if (f.status === 'stock' && !g.has_stock) return false;
-                if (f.status === 'inuse' && !g.in_use_buckets) return false;
-                if (f.status === 'disposed' && !g.has_disposed_substitute) return false;
-                return true;
-            });
-            items.sort(sorters[f.sort] || sorters.kg);
-        }
-        const info = document.getElementById('sim-results-info');
-        const kgSum = items.reduce((s, i) => s + (state.tab === 'disposed' ? i.waga : i.kg), 0);
-        info.textContent = state.tab === 'disposed'
-            ? `${items.length} zutylizowanych pozycji z zamiennikiem · ${fmt(kgSum)} kg`
-            : `${items.length} grup · ${fmt(kgSum)} kg na stanie`;
-        resultsEl.replaceChildren(...items.slice(0, state.shown).map(
-            state.tab === 'disposed' ? disposedCard : groupCard));
-        document.getElementById('sim-empty').classList.toggle('d-none', items.length > 0);
-        const more = document.getElementById('sim-more');
-        more.classList.toggle('d-none', items.length <= state.shown);
-        more.textContent = `Pokaż więcej (${items.length - state.shown} pozostało)`;
-    };
-
-    const reset = () => {
-        document.getElementById('sim-search').value = '';
-        document.getElementById('sim-status').value = 'all';
-        document.getElementById('sim-min-kg').value = '';
-        document.getElementById('sim-min-buckets').value = '';
-        document.getElementById('sim-sort').value = 'kg';
-        state.layer = 'all';
-        state.shown = PAGE;
-        document.querySelectorAll('[data-sim-layer]').forEach((b) =>
-            b.classList.toggle('is-active', b.dataset.simLayer === 'all'));
-        apply();
-    };
-
-    document.querySelectorAll('[data-sim-layer]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-            state.layer = btn.dataset.simLayer;
-            state.shown = PAGE;
-            document.querySelectorAll('[data-sim-layer]').forEach((b) =>
-                b.classList.toggle('is-active', b === btn));
-            apply();
-        });
-    });
-    document.querySelectorAll('[data-sim-tab]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-            state.tab = btn.dataset.simTab;
-            state.shown = PAGE;
-            document.querySelectorAll('[data-sim-tab]').forEach((b) =>
-                b.classList.toggle('is-active', b === btn));
-            document.querySelectorAll('[data-sim-group-only]').forEach((node) =>
-                node.classList.toggle('d-none', state.tab === 'disposed'));
-            apply();
-        });
-    });
-    ['sim-search', 'sim-status', 'sim-min-kg', 'sim-min-buckets', 'sim-sort'].forEach((id) => {
-        document.getElementById(id).addEventListener('input', () => { state.shown = PAGE; apply(); });
-    });
-    document.getElementById('sim-reset').addEventListener('click', reset);
-    document.getElementById('sim-empty-reset').addEventListener('click', reset);
-    document.getElementById('sim-more').addEventListener('click', () => { state.shown += PAGE; apply(); });
-    apply();
 })();
 </script>
 </body>

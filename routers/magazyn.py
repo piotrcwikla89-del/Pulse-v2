@@ -571,7 +571,7 @@ def magazyn_dashboard_view(request: Request, user=Depends(require_auth), conn=De
             "counts": [t.get("ile", 0) for t in top_farby],
         },
     }
-    from services.recipes.similarity import similarity_dashboard
+    from services.recipes.similarity import similarity_live_summary
 
     return render_template(
         "magazyn_dashboard.html",
@@ -580,10 +580,52 @@ def magazyn_dashboard_view(request: Request, user=Depends(require_auth), conn=De
             "history": history,
             "top_farby": top_farby,
             "charts": charts,
-            "similarity": similarity_dashboard(cur),
+            # Panel wymienności liczy wyłącznie żywy magazyn; szczegóły
+            # (grupy, zutylizowane, składy) są na podkarcie podobieństw.
+            "similarity": similarity_live_summary(cur),
             "user": {"username": user["username"], "role": user["role"]},
         },
     )
+
+
+@router.get("/magazyn/podobienstwa")
+def magazyn_podobienstwa_view(request: Request, user=Depends(require_auth), conn=Depends(get_db)):
+    """Podkarta podobieństw: grupy z żywym stanem + osobno zutylizowane."""
+    if user["role"] not in FARBY_ROLES:
+        return RedirectResponse("/dashboard", status_code=303)
+    from services.recipes.similarity import similarity_live_page
+
+    return render_template(
+        "magazyn_podobienstwa.html",
+        {
+            "data": similarity_live_page(conn.cursor()),
+            "user": {"username": user["username"], "role": user["role"]},
+        },
+    )
+
+
+@router.get("/api/magazyn/receptura/{recipe_id}/sklad")
+def magazyn_receptura_sklad(
+    recipe_id: int,
+    request: Request,
+    reference_id: int = Query(0),
+    user=Depends(require_auth),
+    conn=Depends(get_db),
+):
+    """Skład receptury do rozwijanych szczegółów podkarty (leniwe pobranie)."""
+    if user["role"] not in FARBY_ROLES:
+        return forbidden_response()
+    from services.recipes.similarity import recipe_composition
+
+    composition = recipe_composition(
+        conn.cursor(), recipe_id, reference_id or None
+    )
+    if composition is None:
+        return JSONResponse(
+            {"success": False, "error": "notfound", "message": "Brak receptury lub jej składu"},
+            status_code=404,
+        )
+    return JSONResponse(composition)
 
 
 @router.get("/raport_utylizacji")

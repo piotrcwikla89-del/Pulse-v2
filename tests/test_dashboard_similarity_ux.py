@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from helpers import render_template
-from services.recipes.similarity import similarity_dashboard
+from services.recipes.similarity import similarity_dashboard, similarity_live_summary
 from tests.test_recipe_substitutes import _db, _seed
 
 
@@ -81,7 +81,7 @@ def test_dashboard_template_renders_similarity_section():
     conn = _db()
     cur = conn.cursor()
     _seed(cur)
-    dash = similarity_dashboard(cur)
+    dash = similarity_live_summary(cur)
     stats = {
         "report_date": "2026-12-29",
         "dostepna": 4,
@@ -118,16 +118,22 @@ def test_dashboard_template_renders_similarity_section():
         },
     )
     html = response.body.decode("utf-8")
-    assert "Zutylizowane z zamiennikiem" in html
-    assert 'id="sim-data"' in html
-    assert 'data-sim-tab="disposed"' in html
-    assert 'id="sim-search"' in html
-    assert 'id="sim-status"' in html
-    assert "CG10 1111111" in html  # payload JSON z grupami
+    # Dashboard ma tylko prosty panel wymienności żywego magazynu
+    # z dużym przyciskiem do podkarty; filtry/grupy/zutylizowane
+    # przeniosły się na /magazyn/podobienstwa.
+    assert "Wymienność farb (żywy magazyn)" in html
+    assert 'href="/magazyn/podobienstwa"' in html
+    assert "btn btn-primary btn-lg sim-panel-cta" in html
+    assert "Otwórz podobieństwa" in html
+    assert 'id="sim-data"' not in html
+    assert 'id="sim-search"' not in html
+    assert "data-sim-tab" not in html
+    assert "Zutylizowane z zamiennikiem" not in html
 
 
 def test_dashboard_css_present():
     root = Path(__file__).resolve().parents[1]
     css = (root / "static" / "app-modern.css").read_text(encoding="utf-8")
-    for cls in (".sim-layers", ".sim-grid", ".sim-group-identical", ".sim-flow"):
+    for cls in (".sim-layers", ".sim-grid", ".sim-group-identical", ".sim-flow",
+                ".sim-panel-main", ".sim-comp-row", ".sim-item-chip"):
         assert cls in css

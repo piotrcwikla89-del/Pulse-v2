@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Podobieństwa farb — żywy magazyn</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+    <link rel="stylesheet" href="/static/app-modern.css">
+</head>
+<body class="bg-light stock-page">
+<div class="container-fluid px-3 px-lg-4 mt-3 mb-5">
+    <div class="page-toolbar">
+        <div>
+            <h1 class="mb-1"><i class="fas fa-clone"></i> Podobieństwa farb — żywy magazyn</h1>
+            <p class="mb-0">
+                Grupy receptur z pozycjami na stanie (dostępne i w użyciu, waga &gt; 0).
+                Zutylizowane są wyłącznie w osobnej zakładce.
+                {% if data.computed_at %}Przeliczono {{ data.computed_at }}.{% endif %}
+            </p>
+        </div>
+        <div class="toolbar-actions">
+            <span class="btn btn-outline-secondary btn-sm disabled"><i class="fas fa-user"></i> {{ user.username }}</span>
+            <a href="/magazyn/dashboard" class="btn btn-primary btn-sm"><i class="fas fa-arrow-left"></i> Wróć do dashboardu</a>
+            <a href="/magazyn" class="btn btn-secondary btn-sm"><i class="fas fa-boxes"></i> Magazyn</a>
+            <a href="/admin/receptury/similarity" class="btn btn-outline-primary btn-sm">Pełny widok receptur</a>
+        </div>
+    </div>
+
+    {% if data.has_cache %}
+    <div class="row g-3 mb-3">
+        <div class="col-6 col-xl-3">
+            <div class="card ink-kpi tone-info h-100">
+                <div class="label"><i class="fas fa-exchange-alt"></i> Pozycje z zamiennikiem</div>
+                <div class="value">{{ data.summary.total_with_substitute['items'] }} / {{ data.summary.live_total }}</div>
+                <div class="hint">{{ data.summary.with_substitute_pct }}% żywego magazynu · {{ data.summary.total_with_substitute.kg }} kg</div>
+            </div>
+        </div>
+        <div class="col-6 col-xl-3">
+            <div class="card ink-kpi tone-ok h-100">
+                <div class="label"><i class="fas fa-equals"></i> Identyczne / zamienne / podobne</div>
+                <div class="value">{{ data.summary.with_substitute.identical['items'] }} / {{ data.summary.with_substitute.substitute['items'] }} / {{ data.summary.with_substitute.similar['items'] }}</div>
+                <div class="hint">pozycji wg najlepszego zamiennika na stanie</div>
+            </div>
+        </div>
+        <div class="col-6 col-xl-3">
+            <div class="card ink-kpi tone-mass h-100">
+                <div class="label"><i class="fas fa-compress-arrows-alt"></i> Potencjał konsolidacji</div>
+                <div class="value">{{ data.summary.consolidation_kg }} kg</div>
+                <div class="hint">grupy identyczne, masa poza największym wiadrem</div>
+            </div>
+        </div>
+        <div class="col-6 col-xl-3">
+            <div class="card ink-kpi h-100">
+                <div class="label"><i class="fas fa-layer-group"></i> Grupy z zapasem</div>
+                <div class="value">{{ data.payload.groups_total }}</div>
+                <div class="hint">powiązanych pozycji: {{ data.summary.live_linked }} z {{ data.summary.live_total }}</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="card chart-card sim-card mb-4">
+        <div class="card-body">
+            <div class="sim-layers" role="group" aria-label="Filtr warstwy podobieństwa">
+                <button type="button" class="sim-layer is-active" data-sim-layer="all">
+                    <span class="sim-layer-name">Wszystkie warstwy</span>
+                    <span class="sim-layer-meta" data-layer-meta="all"></span>
+                </button>
+                {% for layer in ['identical', 'substitute', 'similar'] %}
+                <button type="button" class="sim-layer sim-layer-{{ layer }}" data-sim-layer="{{ layer }}">
+                    <span class="sim-layer-name">{{ data.layer_labels[layer] }}</span>
+                    <span class="sim-layer-meta" data-layer-meta="{{ layer }}"></span>
+                    <span class="sim-layer-bar"><span data-layer-bar="{{ layer }}"></span></span>
+                </button>
+                {% endfor %}
+            </div>
+
+            <div class="sim-tabs" role="tablist" aria-label="Widok podobieństw">
+                <button type="button" class="sim-tab is-active" data-sim-tab="groups" role="tab">
+                    <i class="fas fa-object-group"></i> Grupy na stanie
+                    <span class="badge bg-secondary">{{ data.payload.groups_total }}</span>
+                </button>
+                <button type="button" class="sim-tab" data-sim-tab="disposed" role="tab">
+                    <i class="fas fa-recycle"></i> Zutylizowane z zamiennikiem
+                    <span class="badge bg-secondary">{{ data.payload.disposed_total }}</span>
+                </button>
+            </div>
+
+            <div class="sim-filters">
+                <label class="sim-filter sim-filter-search">
+                    <span>Szukaj</span>
+                    <input type="search" id="sim-search" class="form-control form-control-sm"
+                           placeholder="nazwa receptury, artwork, półka…" autocomplete="off">
+                </label>
+                <label class="sim-filter">
+                    <span>Min. masa [kg]</span>
+                    <input type="number" id="sim-min-kg" class="form-control form-control-sm"
+                           min="0" step="0.5" placeholder="0">
+                </label>
+                <label class="sim-filter" data-sim-group-only>
+                    <span>Min. wiader</span>
+                    <input type="number" id="sim-min-buckets" class="form-control form-control-sm"
+                           min="0" step="1" placeholder="0">
+                </label>
+                <label class="sim-filter">
+                    <span>Sortowanie</span>
+                    <select id="sim-sort" class="form-select form-select-sm">
+                        <option value="kg">Masa na stanie</option>
+                        <option value="score">Podobieństwo</option>
+                        <option value="buckets">Liczba wiader</option>
+                        <option value="consolidation">Potencjał konsolidacji</option>
+                    </select>
+                </label>
+                <button type="button" class="btn btn-sm btn-outline-secondary sim-reset" id="sim-reset">
+                    <i class="fas fa-undo"></i> Wyczyść filtry
+                </button>
+            </div>
+
+            <div class="sim-results-info" id="sim-results-info" aria-live="polite"></div>
+            <div class="sim-grid" id="sim-results"></div>
+            <div class="sim-empty d-none" id="sim-empty">
+                <i class="fas fa-search"></i>
+                <p>Brak wyników dla wybranych filtrów.</p>
+                <button type="button" class="btn btn-sm btn-outline-primary" id="sim-empty-reset">Wyczyść filtry</button>
+            </div>
+            <div class="text-center mt-3">
+                <button type="button" class="btn btn-sm btn-outline-primary d-none" id="sim-more">Pokaż więcej</button>
+            </div>
+            {% if data.payload.groups_shown < data.payload.groups_total or data.payload.disposed_shown < data.payload.disposed_total %}
+            <p class="small text-muted mt-2 mb-0">
+                Pokazano {{ data.payload.groups_shown }} z {{ data.payload.groups_total }} grup na stanie
+                i {{ data.payload.disposed_shown }} z {{ data.payload.disposed_total }} zutylizowanych z zamiennikiem
+                (najpierw największa masa).
+            </p>
+            {% endif %}
+        </div>
+    </div>
+    {% else %}
+    <div class="card chart-card sim-card mb-4">
+        <div class="card-body">
+            <div class="sim-empty">
+                <i class="fas fa-clone"></i>
+                <p>Brak przeliczonych podobieństw. Przelicz je w panelu receptur albo po imporcie plików dyspensera.</p>
+                <a class="btn btn-primary" href="/admin/receptury/similarity">Przelicz podobieństwa w panelu receptur</a>
+                <a class="btn btn-outline-primary" href="/magazyn/dashboard">Wróć do dashboardu</a>
+            </div>
+        </div>
+    </div>
+    {% endif %}
+</div>
+
+<script type="application/json" id="sim-data">{{ {'groups': data.groups, 'disposed': data.disposed}|tojson }}</script>
+<script>
+(() => {
+    const dataEl = document.getElementById('sim-data');
+    const resultsEl = document.getElementById('sim-results');
+    if (!dataEl || !resultsEl) return;
+    const data = JSON.parse(dataEl.textContent);
+    const PAGE = 24;
+    const state = { tab: 'groups', layer: 'all', shown: PAGE };
+    const compositionCache = new Map();
+    const fmt = (n) => Number(n || 0).toLocaleString('pl-PL', { maximumFractionDigits: 1 });
+    const fmtScore = (n) => Number(n || 0).toLocaleString('pl-PL', { minimumFractionDigits: 1, maximumFractionDigits: 2 });
+    const fmtPct = (n) => Number(n || 0).toLocaleString('pl-PL', { minimumFractionDigits: 1, maximumFractionDigits: 3 });
+
+    const el = (tag, cls, text) => {
+        const node = document.createElement(tag);
+        if (cls) node.className = cls;
+        if (text !== undefined) node.textContent = text;
+        return node;
+    };
+    const badge = (layer, label, score) =>
+        el('span', `sim-badge sim-badge-${layer}`, `${label} · ${fmtScore(score)}%`);
+    const shelfChips = (shelves) => {
+        const wrap = el('span', 'sim-shelves');
+        (shelves || []).slice(0, 8).forEach((s) => wrap.append(el('span', 'sim-shelf', s)));
+        if ((shelves || []).length > 8) wrap.append(el('span', 'sim-shelf', `+${shelves.length - 8}`));
+        return wrap;
+    };
+
+    // --- skład receptury: leniwe pobranie, cache po pierwszym razie ---
+    const renderComposition = (box, comp) => {
+        box.replaceChildren();
+        const head = el('div', 'sim-comp-head',
+            `Skład: ${comp.name} · suma ${fmtPct(comp.total_percent)}%` +
+            (comp.reference_name ? ` · różnice vs referencja ${comp.reference_name}` : ''));
+        box.append(head);
+        const list = el('div', 'sim-comp-list');
+        comp.ingredients.forEach((ing) => {
+            const row = el('div', 'sim-comp-row');
+            const name = el('span', 'sim-comp-name');
+            name.append(el('strong', '', ing.name), el('small', '', ing.code));
+            const bar = el('span', 'sim-comp-bar');
+            const fill = el('span', 'sim-comp-fill');
+            fill.style.width = `${Math.max(0, Math.min(100, ing.percent))}%`;
+            bar.append(fill);
+            row.append(name, bar, el('span', 'sim-comp-pct', `${fmtPct(ing.percent)}%`));
+            if (ing.diff_pp !== null && ing.diff_pp !== undefined) {
+                const diff = Number(ing.diff_pp);
+                const cls = Math.abs(diff) < 0.0005 ? 'is-zero' : (diff > 0 ? 'is-plus' : 'is-minus');
+                const sign = diff > 0 ? '+' : '';
+                row.append(el('span', `sim-comp-diff ${cls}`, `${sign}${fmtPct(diff)} p.p.`));
+            }
+            list.append(row);
+        });
+        box.append(list);
+    };
+
+    const compositionToggle = (recipeId, referenceId) => {
+        const wrap = el('div', 'sim-comp-wrap');
+        const btn = el('button', 'btn btn-sm btn-outline-primary sim-comp-btn', 'Skład');
+        btn.type = 'button';
+        btn.setAttribute('aria-expanded', 'false');
+        const box = el('div', 'sim-comp d-none');
+        btn.addEventListener('click', async () => {
+            const open = box.classList.contains('d-none');
+            if (!open) {
+                box.classList.add('d-none');
+                btn.textContent = 'Skład';
+                btn.setAttribute('aria-expanded', 'false');
+                return;
+            }
+            box.classList.remove('d-none');
+            btn.textContent = 'Zwiń skład';
+            btn.setAttribute('aria-expanded', 'true');
+            const key = `${recipeId}:${referenceId || ''}`;
+            if (compositionCache.has(key)) {
+                renderComposition(box, compositionCache.get(key));
+                return;
+            }
+            box.replaceChildren(el('div', 'sim-comp-loading', 'Ładowanie składu…'));
+            try {
+                const qs = referenceId ? `?reference_id=${encodeURIComponent(referenceId)}` : '';
+                const resp = await fetch(`/api/magazyn/receptura/${encodeURIComponent(recipeId)}/sklad${qs}`);
+                if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+                const comp = await resp.json();
+                compositionCache.set(key, comp);
+                renderComposition(box, comp);
+            } catch (err) {
+                box.replaceChildren(el('div', 'sim-comp-error',
+                    'Nie udało się pobrać składu. Zwiń i spróbuj ponownie.'));
+            }
+        });
+        wrap.append(btn, box);
+        return wrap;
+    };
+
+    const groupCard = (g) => {
+        const card = el('article', `sim-group sim-group-${g.layer}`);
+        const head = el('div', 'sim-group-head');
+        head.append(badge(g.layer, g.layer_label, g.min_score));
+        head.append(el('span', 'sim-group-size', `${g.size} receptur`));
+        card.append(head);
+
+        const members = el('div', 'sim-members-live');
+        g.members.forEach((m) => {
+            const block = el('div', 'sim-member-live');
+            const top = el('div', 'sim-member-top');
+            const name = el('span', 'sim-member-name', m.name);
+            top.append(name);
+            if (m.is_reference) top.append(el('span', 'sim-ref-badge', 'referencja'));
+            top.append(el('span', 'sim-member-meta',
+                m.buckets ? `${fmt(m.kg)} kg · ${m.buckets} wiad.` : 'brak żywych pozycji'));
+            block.append(top);
+            if (m.items.length) {
+                const items = el('div', 'sim-items');
+                m.items.forEach((i) => {
+                    const label = [i.polka || '—', i.pantone, i.artwork ? `art. ${i.artwork}` : '',
+                        `${fmt(i.waga)} kg`, i.status === 'w_uzyciu' ? 'w użyciu' : 'dostępna']
+                        .filter(Boolean).join(' · ');
+                    items.append(el('span', 'sim-item-chip', label));
+                });
+                block.append(items);
+            }
+            block.append(compositionToggle(
+                m.recipe_id,
+                g.reference_recipe_id && g.reference_recipe_id !== m.recipe_id
+                    ? g.reference_recipe_id : null));
+            members.append(block);
+        });
+        card.append(members);
+
+        if (g.shelves.length) {
+            const row = el('div', 'sim-row');
+            row.append(el('span', 'sim-row-label', 'Półki'));
+            row.append(shelfChips(g.shelves));
+            card.append(row);
+        }
+
+        const stats = el('div', 'sim-stats');
+        const stat = (label, value) => {
+            const s = el('span', 'sim-stat');
+            s.append(el('strong', '', value), el('small', '', label));
+            return s;
+        };
+        stats.append(stat('na stanie', `${fmt(g.kg)} kg`));
+        stats.append(stat('wiader', String(g.buckets)));
+        if (g.in_use_buckets) stats.append(stat('w użyciu', `${g.in_use_buckets} wiad.`));
+        if (g.consolidation_kg > 0) stats.append(stat('konsolidacja', `${fmt(g.consolidation_kg)} kg`));
+        card.append(stats);
+
+        if (g.max_deviation && g.max_deviation.pp > 0) {
+            card.append(el('div', 'sim-deviation',
+                `Maks. odchylenie składnika: ${g.max_deviation.ingredient} ${fmtScore(g.max_deviation.pp)} p.p.`));
+        }
+        return card;
+    };
+
+    const disposedCard = (d) => {
+        const card = el('article', `sim-group sim-group-${d.layer}`);
+        const head = el('div', 'sim-group-head');
+        head.append(badge(d.layer, d.layer_label, d.score));
+        head.append(el('span', 'sim-group-size', `${fmt(d.waga)} kg zutylizowane`));
+        card.append(head);
+        const flow = el('div', 'sim-flow');
+        const from = el('div', 'sim-flow-item is-disposed');
+        from.append(el('strong', '', d.pantone || d.recipe_name));
+        from.append(el('small', '', `${d.recipe_name}${d.artwork ? ' · artwork ' + d.artwork : ''} · półka ${d.polka || '—'}`));
+        from.append(compositionToggle(d.recipe_id, d.substitute.recipe_id));
+        const arrow = el('div', 'sim-flow-arrow', '→');
+        const sub = d.substitute;
+        const to = el('div', 'sim-flow-item is-stock');
+        to.append(el('strong', '', sub.pantone || sub.recipe_name));
+        to.append(el('small', '',
+            `${sub.recipe_name}${sub.artwork ? ' · artwork ' + sub.artwork : ''} · półka ${sub.polka || '—'} · ${fmt(sub.waga)} kg · ${sub.status === 'w_uzyciu' ? 'w użyciu' : 'dostępna'}`));
+        to.append(compositionToggle(sub.recipe_id, d.recipe_id));
+        flow.append(from, arrow, to);
+        card.append(flow);
+        return card;
+    };
+
+    // Liczniki warstw z payloadu grup na stanie.
+    const layerCounts = { all: data.groups.length };
+    const layerKg = { all: 0 };
+    data.groups.forEach((g) => {
+        layerCounts[g.layer] = (layerCounts[g.layer] || 0) + 1;
+        layerKg[g.layer] = (layerKg[g.layer] || 0) + g.kg;
+        layerKg.all += g.kg;
+    });
+    document.querySelectorAll('[data-layer-meta]').forEach((node) => {
+        const layer = node.dataset.layerMeta;
+        node.textContent = `${layerCounts[layer] || 0} grup na stanie · ${fmt(layerKg[layer] || 0)} kg`;
+    });
+    document.querySelectorAll('[data-layer-bar]').forEach((node) => {
+        const layer = node.dataset.layerBar;
+        node.style.width = layerKg.all ? `${Math.round(100 * (layerKg[layer] || 0) / layerKg.all)}%` : '0%';
+    });
+
+    const filters = () => ({
+        q: document.getElementById('sim-search').value.trim().toLowerCase(),
+        minKg: parseFloat(document.getElementById('sim-min-kg').value) || 0,
+        minBuckets: parseInt(document.getElementById('sim-min-buckets').value, 10) || 0,
+        sort: document.getElementById('sim-sort').value,
+    });
+
+    const sorters = {
+        kg: (a, b) => b.kg - a.kg,
+        score: (a, b) => (b.min_score ?? b.score) - (a.min_score ?? a.score),
+        buckets: (a, b) => b.buckets - a.buckets,
+        consolidation: (a, b) => b.consolidation_kg - a.consolidation_kg,
+    };
+
+    const apply = () => {
+        const f = filters();
+        let items;
+        if (state.tab === 'disposed') {
+            items = data.disposed.filter((d) =>
+                (state.layer === 'all' || d.layer === state.layer) &&
+                (!f.q || d.search.includes(f.q)) &&
+                d.waga >= f.minKg);
+            items.sort(f.sort === 'score'
+                ? (a, b) => b.score - a.score
+                : (a, b) => b.waga - a.waga);
+        } else {
+            items = data.groups.filter((g) =>
+                (state.layer === 'all' || g.layer === state.layer) &&
+                (!f.q || g.search.includes(f.q)) &&
+                g.kg >= f.minKg && g.buckets >= f.minBuckets);
+            items.sort(sorters[f.sort] || sorters.kg);
+        }
+        const info = document.getElementById('sim-results-info');
+        const kgSum = items.reduce((s, i) => s + (state.tab === 'disposed' ? i.waga : i.kg), 0);
+        info.textContent = state.tab === 'disposed'
+            ? `${items.length} zutylizowanych pozycji z zamiennikiem na stanie · ${fmt(kgSum)} kg zutylizowane`
+            : `${items.length} grup na stanie · ${fmt(kgSum)} kg na stanie`;
+        resultsEl.replaceChildren(...items.slice(0, state.shown).map(
+            state.tab === 'disposed' ? disposedCard : groupCard));
+        document.getElementById('sim-empty').classList.toggle('d-none', items.length > 0);
+        const more = document.getElementById('sim-more');
+        more.classList.toggle('d-none', items.length <= state.shown);
+        more.textContent = `Pokaż więcej (${items.length - state.shown} pozostało)`;
+    };
+
+    const reset = () => {
+        document.getElementById('sim-search').value = '';
+        document.getElementById('sim-min-kg').value = '';
+        document.getElementById('sim-min-buckets').value = '';
+        document.getElementById('sim-sort').value = 'kg';
+        state.layer = 'all';
+        state.shown = PAGE;
+        document.querySelectorAll('[data-sim-layer]').forEach((b) =>
+            b.classList.toggle('is-active', b.dataset.simLayer === 'all'));
+        apply();
+    };
+
+    document.querySelectorAll('[data-sim-layer]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            state.layer = btn.dataset.simLayer;
+            state.shown = PAGE;
+            document.querySelectorAll('[data-sim-layer]').forEach((b) =>
+                b.classList.toggle('is-active', b === btn));
+            apply();
+        });
+    });
+    document.querySelectorAll('[data-sim-tab]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            state.tab = btn.dataset.simTab;
+            state.shown = PAGE;
+            document.querySelectorAll('[data-sim-tab]').forEach((b) =>
+                b.classList.toggle('is-active', b === btn));
+            document.querySelectorAll('[data-sim-group-only]').forEach((node) =>
+                node.classList.toggle('d-none', state.tab === 'disposed'));
+            apply();
+        });
+    });
+    ['sim-search', 'sim-min-kg', 'sim-min-buckets', 'sim-sort'].forEach((id) => {
+        document.getElementById(id).addEventListener('input', () => { state.shown = PAGE; apply(); });
+    });
+    document.getElementById('sim-reset').addEventListener('click', reset);
+    document.getElementById('sim-empty-reset').addEventListener('click', reset);
+    document.getElementById('sim-more').addEventListener('click', () => { state.shown += PAGE; apply(); });
+    apply();
+})();
+</script>
+</body>
+</html>
