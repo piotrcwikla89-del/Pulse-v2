@@ -514,6 +514,502 @@ def substitutes_for_farba(cur, farba_id: int, *, limit: int = 10) -> dict[str, A
     }
 
 
+# --- żywy magazyn: panel dashboardu i podkarta podobieństw -------------------
+#
+# Zasada Piotrka (2026-12-29): liczby „na stanie” liczą wyłącznie żywy
+# magazyn (status dostepna/w_uzyciu i waga > 0). Grupy bez żadnej żywej
+# pozycji oraz pozycje zutylizowane nie mieszają się do panelu dashboardu;
+# zutylizowane z zamiennikiem żyją wyłącznie w osobnej zakładce podkarty.
+
+
+def _similarity_computed_at(cur) -> str | None:
+    cur.execute("SELECT value FROM recipe_settings WHERE key=?", ("similarity_computed_at",))
+    row = cur.fetchone()
+    return row_get(row, "value") if row else None
+
+
+def _deduped_cache_groups(cur) -> list[dict[str, Any]]:
+    """Grupy z cache, zagnieżdżone zestawy receptur raz — najsilniejszą warstwą."""
+    cur.execute(
+        "SELECT id, layer, min_score, member_count FROM recipe_similarity_groups"
+    )
+    group_rows = rows_dict(cur.fetchall())
+    if not group_rows:
+        return []
+    cur.execute(
+        """
+        SELECT group_id, recipe_id, source_name, is_reference, diffs_json
+        FROM recipe_similarity_members
+        ORDER BY group_id, is_reference DESC, source_name, recipe_id
+        """
+    )
+    members_by_group: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    for m in rows_dict(cur.fetchall()):
+        try:
+            diffs = json.loads(m.get("diffs_json") or "[]")
+        except (TypeError, ValueError):
+            diffs = []
+        members_by_group[int(m["group_id"])].append(
+            {
+                "recipe_id": int(m["recipe_id"]),
+                "name": m["source_name"],
+                "is_reference": bool(m["is_reference"]),
+                "diffs": diffs,
+            }
+        )
+    deduped: dict[frozenset, dict[str, Any]] = {}
+    for grow in group_rows:
+        members = members_by_group.get(int(grow["id"]), [])
+        if len(members) < 2:
+            continue
+        key = frozenset(m["recipe_id"] for m in members)
+        current = deduped.get(key)
+        if current is None or _LAYER_RANK[grow["layer"]] > _LAYER_RANK[current["layer"]]:
+            deduped[key] = {
+                "id": int(grow["id"]),
+                "layer": grow["layer"],
+                "min_score": round(float(grow["min_score"]), 2),
+                "members": members,
+            }
+    return list(deduped.values())
+
+
+def _items_by_recipe(cur, recipe_ids: set[int]) -> dict[int, list[dict[str, Any]]]:
+    """Pozycje magazynowe powiązane z recepturami — jedno zapytanie wsadowe."""
+    items_by_recipe: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    if not recipe_ids:
+        return items_by_recipe
+    marks = ",".join("?" for _ in recipe_ids)
+    try:
+        cur.execute(
+            f"""
+            SELECT l.recipe_id, f.id AS farba_id, f.pantone, f.artwork, f.polka,
+                   f.waga, f.status
+            FROM recipe_warehouse_links l
+            JOIN farby f ON f.id = l.farba_id
+            WHERE l.status = 'active' AND l.recipe_id IN ({marks})
+            """,
+            tuple(sorted(recipe_ids)),
+        )
+    except Exception:
+        return items_by_recipe
+    seen: set[tuple[int, int]] = set()
+    for item in rows_dict(cur.fetchall()):
+        pair = (int(item["recipe_id"]), int(item["farba_id"]))
+        if pair in seen:
+            continue
+        seen.add(pair)
+        items_by_recipe[pair[0]].append(item)
+    return items_by_recipe
+
+
+def _is_live(item: dict[str, Any]) -> bool:
+    return item.get("status") in ("dostepna", "w_uzyciu") and float(item.get("waga") or 0) > 0
+
+
+def _live_item_view(item: dict[str, Any], recipe_name: str = "") -> dict[str, Any]:
+    return {
+        "farba_id": int(item["farba_id"]),
+        "pantone": item.get("pantone") or "",
+        "artwork": item.get("artwork") or "",
+        "polka": item.get("polka") or "",
+        "waga": round(float(item.get("waga") or 0), 3),
+        "status": item.get("status") or "",
+        "recipe_id": int(item["recipe_id"]),
+        "recipe_name": recipe_name,
+    }
+
+
+def _live_items(cur) -> list[dict[str, Any]]:
+    """Wszystkie żywe pozycje magazynu; powiązana receptura = najnowsze
+    aktywne powiązanie (jak w substitutes_for_farba)."""
+    try:
+        cur.execute(
+            """
+            SELECT f.id AS farba_id, f.pantone, f.artwork, f.polka, f.waga,
+                   f.status, l.id AS link_id, l.recipe_id
+            FROM farby f
+            LEFT JOIN recipe_warehouse_links l
+                   ON l.farba_id = f.id AND l.status = 'active'
+            WHERE f.status IN ('dostepna', 'w_uzyciu') AND f.waga > 0
+            """
+        )
+    except Exception:
+        return []
+    by_farba: dict[int, dict[str, Any]] = {}
+    for row in rows_dict(cur.fetchall()):
+        fid = int(row["farba_id"])
+        current = by_farba.get(fid)
+        if current is None or (row.get("link_id") or 0) > (current.get("link_id") or 0):
+            by_farba[fid] = row
+    return list(by_farba.values())
+
+
+def similarity_live_summary(cur) -> dict[str, Any]:
+    """Prosty panel dashboardu: wymienność wyłącznie w żywym magazynie.
+
+    Dla każdej żywej pozycji powiązanej z recepturą najlepsza warstwa
+    zamiennika na stanie (inna żywa pozycja; ta sama receptura = identical).
+    Kandydaci pochodzą z cache grup, dokładna warstwa liczona tylko dla par
+    receptur z grup, które obie mają żywy stan; składy jednym zapytaniem.
+    Zutylizowane i grupy bez stanu nie wchodzą do żadnych liczb panelu.
+    """
+    ensure_recipe_tables(cur)
+    computed_at = _similarity_computed_at(cur)
+    groups = _deduped_cache_groups(cur)
+    live = _live_items(cur)
+
+    live_by_recipe: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    for item in live:
+        if item.get("recipe_id"):
+            live_by_recipe[int(item["recipe_id"])].append(item)
+
+    # Dokładne warstwy par receptur z grup, gdy obie strony mają żywy stan.
+    pair_layers: dict[tuple[int, int], str] = {}
+    candidate_recipes: dict[int, set[int]] = defaultdict(set)
+    involved: set[int] = set()
+    group_member_ids: list[list[int]] = []
+    for group in groups:
+        member_ids = [m["recipe_id"] for m in group["members"]]
+        group_member_ids.append(member_ids)
+        stocked = [rid for rid in member_ids if live_by_recipe.get(rid)]
+        for rid in stocked:
+            candidate_recipes[rid].update(x for x in stocked if x != rid)
+            involved.add(rid)
+    compositions = _compositions_for_recipes(cur, sorted(involved))
+    thresholds = get_layer_thresholds(cur)
+    for group, member_ids in zip(groups, group_member_ids):
+        stocked = sorted(rid for rid in member_ids if live_by_recipe.get(rid))
+        for a, b in combinations(stocked, 2):
+            if (a, b) in pair_layers:
+                continue
+            _score, layer = pair_layer(
+                compositions.get(a, {}), compositions.get(b, {}), thresholds
+            )
+            if layer is not None:
+                pair_layers[(a, b)] = layer
+
+    with_substitute = {
+        layer: {"items": 0, "kg": 0.0, "buckets": 0} for layer in LAYERS
+    }
+    for item in live:
+        rid = int(item["recipe_id"]) if item.get("recipe_id") else None
+        if rid is None:
+            continue
+        best: str | None = None
+        if len(live_by_recipe.get(rid, [])) > 1:
+            best = "identical"  # ta sama receptura na stanie
+        else:
+            for other in candidate_recipes.get(rid, ()):
+                layer = pair_layers.get((min(rid, other), max(rid, other)))
+                if layer and (best is None or _LAYER_RANK[layer] > _LAYER_RANK[best]):
+                    best = layer
+                    if best == "identical":
+                        break
+        if best is None:
+            continue
+        bucket = with_substitute[best]
+        bucket["items"] += 1
+        bucket["buckets"] += 1
+        bucket["kg"] = round(bucket["kg"] + float(item.get("waga") or 0), 3)
+
+    total_with = {
+        "items": sum(v["items"] for v in with_substitute.values()),
+        "kg": round(sum(v["kg"] for v in with_substitute.values()), 3),
+        "buckets": sum(v["buckets"] for v in with_substitute.values()),
+    }
+
+    groups_with_stock = 0
+    consolidation_kg = 0.0
+    counted_farby: set[int] = set()
+    identical_stocked = []
+    for group, member_ids in zip(groups, group_member_ids):
+        stocked_items: dict[int, dict[str, Any]] = {}
+        for rid in member_ids:
+            for item in live_by_recipe.get(rid, []):
+                stocked_items[int(item["farba_id"])] = item
+        if not stocked_items:
+            continue
+        groups_with_stock += 1
+        if group["layer"] == "identical":
+            identical_stocked.append(stocked_items)
+    for stocked_items in sorted(
+        identical_stocked,
+        key=lambda items: -sum(float(i.get("waga") or 0) for i in items.values()),
+    ):
+        weights = sorted(
+            (
+                float(i.get("waga") or 0)
+                for fid, i in stocked_items.items()
+                if fid not in counted_farby
+            ),
+            reverse=True,
+        )
+        counted_farby.update(stocked_items)
+        if len(weights) > 1:
+            consolidation_kg += sum(weights[1:])
+
+    live_linked = sum(1 for i in live if i.get("recipe_id"))
+    return {
+        "has_cache": bool(computed_at) or bool(groups),
+        "computed_at": computed_at,
+        "live_total": len(live),
+        "live_linked": live_linked,
+        "live_unlinked": len(live) - live_linked,
+        "live_kg": round(sum(float(i.get("waga") or 0) for i in live), 3),
+        "with_substitute": with_substitute,
+        "total_with_substitute": total_with,
+        "with_substitute_total": total_with,
+        "with_substitute_pct": round(100.0 * total_with["items"] / len(live), 1)
+        if live
+        else 0.0,
+        "consolidation_kg": round(consolidation_kg, 3),
+        "groups_with_stock": groups_with_stock,
+        "layer_labels": LAYER_LABELS,
+        "layer_short_labels": LAYER_SHORT_LABELS,
+    }
+
+
+def similarity_live_page(
+    cur, *, group_limit: int = 500, disposed_limit: int = 300
+) -> dict[str, Any]:
+    """Dane podkarty /magazyn/podobienstwa.
+
+    Grupy wyłącznie z co najmniej jedną żywą pozycją (has_stock), po dedupe
+    zagnieżdżonych najsilniejszą warstwą; przy recepturze tylko jej żywe
+    pozycje z półką/artworkiem. Zutylizowane z zamiennikiem na stanie to
+    osobna lista `disposed` (najlepszy zamiennik per pozycja, jak w
+    dotychczasowym dashboardzie) — nigdy nie miesza się z grupami.
+    """
+    ensure_recipe_tables(cur)
+    group_limit = max(10, min(1000, int(group_limit or 500)))
+    disposed_limit = max(10, min(1000, int(disposed_limit or 300)))
+    summary = similarity_live_summary(cur)
+    groups = _deduped_cache_groups(cur)
+    all_recipe_ids = {m["recipe_id"] for g in groups for m in g["members"]}
+    items_by_recipe = _items_by_recipe(cur, all_recipe_ids)
+
+    group_views: list[dict[str, Any]] = []
+    disposed_sources: list[tuple[dict[str, Any], list[dict], list[dict]]] = []
+    for group in groups:
+        members_out = []
+        stock_items: list[dict[str, Any]] = []
+        disposed_items: list[dict[str, Any]] = []
+        max_deviation = {"pp": 0.0, "ingredient": ""}
+        reference_id = None
+        for m in group["members"]:
+            rid = m["recipe_id"]
+            if m["is_reference"]:
+                reference_id = rid
+            for d in m["diffs"]:
+                if abs(float(d.get("diff") or 0)) > max_deviation["pp"]:
+                    max_deviation = {
+                        "pp": round(abs(float(d["diff"])), 3),
+                        "ingredient": d.get("name") or d.get("code") or "",
+                    }
+            m_stock = [
+                _live_item_view(i, m["name"])
+                for i in items_by_recipe.get(rid, [])
+                if _is_live(i)
+            ]
+            m_stock.sort(key=lambda i: (i["polka"], -i["waga"], i["farba_id"]))
+            m_disposed = [
+                _live_item_view(i, m["name"])
+                for i in items_by_recipe.get(rid, [])
+                if i.get("status") == "zutylizowana"
+            ]
+            stock_items.extend(m_stock)
+            disposed_items.extend(m_disposed)
+            members_out.append(
+                {
+                    "recipe_id": rid,
+                    "name": m["name"],
+                    "is_reference": m["is_reference"],
+                    "kg": round(sum(i["waga"] for i in m_stock), 3),
+                    "buckets": len(m_stock),
+                    "items": m_stock,
+                }
+            )
+        stock_items = list({i["farba_id"]: i for i in stock_items}.values())
+        disposed_items = list({i["farba_id"]: i for i in disposed_items}.values())
+        if not stock_items:
+            continue  # grupa bez żywego stanu nie trafia na podkartę
+        weights = sorted((i["waga"] for i in stock_items), reverse=True)
+        search_parts = [m["name"] for m in members_out]
+        search_parts += [
+            f"{i['pantone']} {i['artwork']} {i['polka']}" for i in stock_items
+        ]
+        view = {
+            "id": group["id"],
+            "layer": group["layer"],
+            "layer_label": LAYER_SHORT_LABELS[group["layer"]],
+            "min_score": group["min_score"],
+            "size": len(members_out),
+            "reference_recipe_id": reference_id,
+            "members": members_out,
+            "kg": round(sum(i["waga"] for i in stock_items), 3),
+            "buckets": len(stock_items),
+            "in_use_buckets": sum(1 for i in stock_items if i["status"] == "w_uzyciu"),
+            "in_use_kg": round(
+                sum(i["waga"] for i in stock_items if i["status"] == "w_uzyciu"), 3
+            ),
+            "shelves": sorted({i["polka"] or "—" for i in stock_items}),
+            "consolidation_kg": round(sum(weights[1:]), 3) if len(weights) > 1 else 0.0,
+            "max_deviation": max_deviation,
+            "has_stock": True,
+            "search": " ".join(search_parts).lower(),
+        }
+        group_views.append(view)
+        if disposed_items:
+            disposed_sources.append((view, disposed_items, stock_items))
+
+    # Zutylizowane z zamiennikiem: najlepszy zamiennik na stanie per pozycja.
+    thresholds = get_layer_thresholds(cur)
+    involved: set[int] = set()
+    for _view, disp_items, stock_items in disposed_sources:
+        for disp in disp_items:
+            for stock in stock_items:
+                if stock["farba_id"] != disp["farba_id"]:
+                    involved.add(disp["recipe_id"])
+                    involved.add(stock["recipe_id"])
+    compositions = _compositions_for_recipes(cur, sorted(involved))
+    disposed_candidates: dict[int, dict[str, Any]] = {}
+    for view, disp_items, stock_items in disposed_sources:
+        for disp in disp_items:
+            for stock in stock_items:
+                if stock["farba_id"] == disp["farba_id"]:
+                    continue
+                if stock["recipe_id"] == disp["recipe_id"]:
+                    score, layer = 100.0, "identical"
+                else:
+                    score, layer = pair_layer(
+                        compositions.get(disp["recipe_id"], {}),
+                        compositions.get(stock["recipe_id"], {}),
+                        thresholds,
+                    )
+                    if layer is None:
+                        continue
+                candidate = {
+                    **disp,
+                    "layer": layer,
+                    "layer_label": LAYER_SHORT_LABELS[layer],
+                    "score": round(float(score), 2),
+                    "substitute": stock,
+                    "group_id": view["id"],
+                    "search": (
+                        f"{disp['pantone']} {disp['artwork']} {disp['polka']} "
+                        f"{disp['recipe_name']} {stock['pantone']} {stock['artwork']} "
+                        f"{stock['polka']} {stock['recipe_name']}"
+                    ).lower(),
+                }
+                rank = (_LAYER_RANK[layer], score, stock["waga"])
+                current = disposed_candidates.get(disp["farba_id"])
+                if current is None or rank > current["_rank"]:
+                    candidate["_rank"] = rank
+                    disposed_candidates[disp["farba_id"]] = candidate
+    disposed = sorted(
+        disposed_candidates.values(),
+        key=lambda d: (-_LAYER_RANK[d["layer"]], -d["score"], -d["waga"], d["farba_id"]),
+    )
+    for entry in disposed:
+        entry.pop("_rank", None)
+
+    group_views.sort(key=lambda g: (-g["kg"], -g["min_score"], g["id"]))
+    shown_groups = group_views[:group_limit]
+    return {
+        "has_cache": summary["has_cache"],
+        "computed_at": summary["computed_at"],
+        "summary": summary,
+        "kpi": summary,
+        "layer_labels": LAYER_LABELS,
+        "layer_short_labels": LAYER_SHORT_LABELS,
+        "groups": shown_groups,
+        "disposed": disposed[:disposed_limit],
+        "payload": {
+            "groups_total": len(group_views),
+            "groups_shown": len(shown_groups),
+            "disposed_total": len(disposed),
+            "disposed_shown": min(len(disposed), disposed_limit),
+        },
+    }
+
+
+def recipe_composition(
+    cur, recipe_id: int, reference_id: int | None = None
+) -> dict[str, Any] | None:
+    """Skład bieżącej wersji receptury do rozwijanych szczegółów podkarty.
+
+    Lista składników malejąco po procencie; nazwa z opisu przy składniku
+    wersji, potem ze słownika recipe_ingredients, na końcu kod. Gdy podano
+    referencję, diff_pp to różnica w punktach procentowych względem niej
+    (składniki występujące tylko w referencji pokazują 0%). Zwraca None,
+    gdy receptury nie ma albo nie ma składu.
+    """
+    ensure_recipe_tables(cur)
+    recipe_id = int(recipe_id)
+    wanted = [recipe_id]
+    if reference_id and int(reference_id) != recipe_id:
+        wanted.append(int(reference_id))
+    marks = ",".join("?" for _ in wanted)
+    cur.execute(
+        f"""
+        SELECT r.id AS recipe_id, r.source_name, c.ingredient_code,
+               c.ingredient_description, ri.description AS dict_description,
+               c.percent
+        FROM recipes r
+        LEFT JOIN recipe_version_components c ON c.version_id = r.current_version_id
+        LEFT JOIN recipe_ingredients ri ON ri.code = c.ingredient_code
+        WHERE r.id IN ({marks})
+        """,
+        tuple(wanted),
+    )
+    recipes: dict[int, dict[str, Any]] = {}
+    for row in rows_dict(cur.fetchall()):
+        rec = recipes.setdefault(
+            int(row["recipe_id"]), {"name": row["source_name"], "comp": {}}
+        )
+        code = row.get("ingredient_code")
+        if not code:
+            continue
+        entry = rec["comp"].setdefault(code, {"percent": 0.0, "name": ""})
+        entry["percent"] += float(row.get("percent") or 0)
+        if not entry["name"]:
+            entry["name"] = (
+                row.get("ingredient_description") or row.get("dict_description") or ""
+            )
+    main = recipes.get(recipe_id)
+    if main is None or not main["comp"]:
+        return None
+    reference = recipes.get(int(reference_id)) if len(wanted) > 1 else None
+    if reference is not None and not reference["comp"]:
+        reference = None
+    ref_comp = reference["comp"] if reference else {}
+    ingredients = []
+    for code in set(main["comp"]) | set(ref_comp):
+        entry = main["comp"].get(code)
+        percent = round(entry["percent"], 3) if entry else 0.0
+        name = (entry or {}).get("name") or ref_comp.get(code, {}).get("name") or code
+        ingredients.append(
+            {
+                "code": code,
+                "name": name,
+                "percent": percent,
+                "diff_pp": round(percent - ref_comp.get(code, {}).get("percent", 0.0), 3)
+                if reference
+                else None,
+            }
+        )
+    ingredients.sort(key=lambda i: (-i["percent"], i["code"]))
+    return {
+        "recipe_id": recipe_id,
+        "name": main["name"],
+        "reference_id": int(reference_id) if reference else None,
+        "reference_name": reference["name"] if reference else None,
+        "total_percent": round(sum(e["percent"] for e in main["comp"].values()), 3),
+        "ingredients": ingredients,
+    }
+
+
 def similarity_dashboard(
     cur, *, top_groups: int = 5, group_limit: int = 500, disposed_limit: int = 300
 ) -> dict[str, Any]:

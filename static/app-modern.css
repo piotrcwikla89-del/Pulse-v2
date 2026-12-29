@@ -1364,3 +1364,77 @@ body.stock-page .card {
     .sim-flow { grid-template-columns: 1fr; }
     .sim-flow-arrow { transform: rotate(90deg); justify-self: center; }
 }
+
+/* —— Panel wymienności (dashboard) i podkarta podobieństw —— */
+.sim-panel-main {
+    display: grid; grid-template-columns: minmax(260px, 1fr) 1.4fr;
+    gap: 1.2rem; align-items: center;
+}
+.sim-panel-number { font-size: 2.6rem; font-weight: 800; color: #0f3f6f; line-height: 1.05; }
+.sim-panel-of { font-size: 1.4rem; color: #6c7f93; font-weight: 700; }
+.sim-panel-caption { font-weight: 700; color: #33506e; margin-top: 0.25rem; }
+.sim-panel-hint { font-size: 0.82rem; color: #6c7f93; margin: 0.3rem 0 0.9rem; }
+.sim-panel-cta { font-weight: 800; }
+.sim-panel-layers { display: flex; flex-direction: column; gap: 0.55rem; }
+.sim-panel-layer {
+    display: grid; grid-template-columns: auto 1fr; gap: 0.35rem 0.8rem;
+    align-items: center; border: 1px solid #d7e0ea; border-radius: 10px;
+    background: #f8fafc; padding: 0.55rem 0.8rem;
+}
+.sim-panel-layer-value { font-weight: 800; color: #16324f; text-align: right; }
+.sim-panel-layer-bar {
+    grid-column: 1 / -1; display: block; height: 5px; border-radius: 3px;
+    background: #e2eaf2; overflow: hidden;
+}
+.sim-panel-layer-bar > span { display: block; height: 100%; border-radius: 3px; background: #6c7f93; }
+.sim-panel-layer-identical .sim-panel-layer-bar > span { background: #198754; }
+.sim-panel-layer-substitute .sim-panel-layer-bar > span { background: #0d6efd; }
+.sim-panel-layer-similar .sim-panel-layer-bar > span { background: #fd7e14; }
+.sim-panel-consolidation { font-size: 0.88rem; color: #33506e; padding: 0.2rem 0.2rem 0; }
+
+.sim-members-live { display: flex; flex-direction: column; gap: 0.55rem; margin-bottom: 0.6rem; }
+.sim-member-live {
+    border: 1px solid #e2eaf2; border-radius: 8px; background: #fbfcfe;
+    padding: 0.5rem 0.65rem;
+}
+.sim-member-top { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; }
+.sim-member-top .sim-member-meta { margin-left: auto; }
+.sim-ref-badge {
+    font-size: 0.68rem; font-weight: 800; text-transform: uppercase;
+    letter-spacing: 0.04em; background: #e8eef6; color: #0f3f6f;
+    border-radius: 999px; padding: 0.1rem 0.5rem;
+}
+.sim-items { display: flex; flex-wrap: wrap; gap: 0.3rem; margin-top: 0.4rem; }
+.sim-item-chip {
+    font-size: 0.74rem; font-weight: 600; background: #e7f5ee; color: #14532d;
+    border-radius: 6px; padding: 0.14rem 0.45rem; overflow-wrap: anywhere;
+}
+
+.sim-comp-wrap { margin-top: 0.45rem; }
+.sim-comp-btn { font-weight: 700; }
+.sim-comp {
+    margin-top: 0.5rem; border-top: 1px dashed #d7e0ea; padding-top: 0.5rem;
+}
+.sim-comp-head { font-size: 0.8rem; font-weight: 800; color: #33506e; margin-bottom: 0.45rem; }
+.sim-comp-list { display: flex; flex-direction: column; gap: 0.3rem; }
+.sim-comp-row {
+    display: grid; grid-template-columns: minmax(7rem, 1.2fr) 1fr auto auto;
+    gap: 0.55rem; align-items: center; font-size: 0.82rem;
+}
+.sim-comp-name strong { display: block; color: #16324f; overflow-wrap: anywhere; line-height: 1.15; }
+.sim-comp-name small { color: #6c7f93; font-size: 0.7rem; }
+.sim-comp-bar { display: block; height: 8px; border-radius: 4px; background: #e2eaf2; overflow: hidden; }
+.sim-comp-fill { display: block; height: 100%; border-radius: 4px; background: #0f3f6f; }
+.sim-comp-pct { font-weight: 800; color: #0f3f6f; white-space: nowrap; }
+.sim-comp-diff { font-weight: 800; white-space: nowrap; border-radius: 6px; padding: 0.08rem 0.4rem; }
+.sim-comp-diff.is-plus { background: #fff3cd; color: #664d03; }
+.sim-comp-diff.is-minus { background: #e0e7ff; color: #3730a3; }
+.sim-comp-diff.is-zero { background: #e7f5ee; color: #14532d; }
+.sim-comp-loading, .sim-comp-error { font-size: 0.82rem; color: #6c7f93; }
+.sim-comp-error { color: #842029; }
+
+@media (max-width: 900px) {
+    .sim-panel-main { grid-template-columns: 1fr; }
+    .sim-comp-row { grid-template-columns: minmax(5.5rem, 1fr) 1fr auto; }
+    .sim-comp-diff { grid-column: 3; justify-self: end; }
+}

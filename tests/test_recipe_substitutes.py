@@ -137,8 +137,8 @@ def test_dashboard_empty_cache():
 def test_templates_contain_similarity_sections():
     root = Path(__file__).resolve().parents[1]
     dashboard = (root / "templates" / "magazyn_dashboard.html").read_text(encoding="utf-8")
-    assert "Podobieństwa receptur" in dashboard
-    assert "/admin/receptury/similarity" in dashboard
+    assert "Wymienność farb (żywy magazyn)" in dashboard
+    assert "/magazyn/podobienstwa" in dashboard
     magazyn = (root / "templates" / "magazyn.html").read_text(encoding="utf-8")
     assert "Potencjalne zamienniki" in magazyn
     assert "ta sama receptura" in magazyn
