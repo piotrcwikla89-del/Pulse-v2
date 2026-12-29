@@ -444,3 +444,41 @@ def lub_import_status(cur) -> dict[str, Any]:
         "last_import_at": get_planner_setting(cur, "lub_wykaz_last_import_at") or "",
         "last_summary": summary,
     }
+
+
+def build_lub_wykaz_csv(cur) -> str:
+    """Eksport całego wykazu LUB (lub_artwork_map) do CSV.
+
+    Format jak eksport magazynu: średnik + BOM UTF-8, kolumny ``lub;artwork``.
+    Nagłówki są rozpoznawane przez import wykazu (``_is_wykaz_headers``),
+    więc plik da się wczytać z powrotem po konwersji do Excela albo
+    bezpośrednio w narzędziach lokalnych (symulacja). Sortowanie naturalne:
+    najpierw numer LUB, potem numer artworku.
+    """
+    import csv
+    import io
+
+    from services.csv_safe import SafeCsvWriter
+
+    ensure_lub_schema(cur)
+    cur.execute("SELECT lub_number, artwork_number FROM lub_artwork_map")
+    pairs = []
+    for row in cur.fetchall():
+        if hasattr(row, "keys"):
+            lub, art = row["lub_number"], row["artwork_number"]
+        else:
+            lub, art = row[0], row[1]
+        pairs.append((str(lub or ""), str(art or "")))
+
+    def _num(text: str) -> tuple[int, str]:
+        digits = re.sub(r"\D", "", text)
+        return (int(digits) if digits else 0, text)
+
+    pairs.sort(key=lambda p: (_num(p[0]), _num(p[1])))
+    output = io.StringIO()
+    output.write("\ufeff")  # BOM: polskie znaki w Excelu
+    writer = SafeCsvWriter(output, delimiter=";")
+    writer.writerow(["lub", "artwork"])
+    for lub, art in pairs:
+        writer.writerow([lub, art])
+    return output.getvalue()

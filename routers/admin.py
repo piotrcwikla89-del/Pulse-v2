@@ -7,11 +7,11 @@ import logging
 import os
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from starlette.requests import Request
 
 from db_compat import INTEGRITY_ERRORS
-from dependencies import get_db, require_admin
+from dependencies import get_db, require_admin, require_manager_or_admin
 from helpers import (
     NOTIFICATION_EVENT_LABELS,
     dodaj_operacje,
@@ -26,7 +26,11 @@ from services.planner.ingest import (
     process_ingest_queue,
     scan_pdf_folder,
 )
-from services.planner.lub_import import import_lub_wykaz_bytes, lub_import_status
+from services.planner.lub_import import (
+    build_lub_wykaz_csv,
+    import_lub_wykaz_bytes,
+    lub_import_status,
+)
 from services.planner.settings import get_planner_setting, set_planner_setting
 from services.security import hash_password, verify_password
 
@@ -924,3 +928,23 @@ def import_lub_wykaz(
             f"/admin?error={quote('Błąd importu LUB: ' + str(exc)[:200])}",
             status_code=303,
         )
+
+@router.get("/export_lub_wykaz")
+def export_lub_wykaz(user=Depends(require_manager_or_admin), conn=Depends(get_db)):
+    """Eksport wykazu LUB z bazy do CSV (lub;artwork) — admin/kierownik.
+
+    Wykaz siedzi w systemie (lub_artwork_map) także wtedy, gdy nie ma już
+    pliku źródłowego; eksport pozwala go odzyskać i użyć lokalnie.
+    """
+    import io
+
+    from time_utils import local_date_str
+
+    content = build_lub_wykaz_csv(conn.cursor())
+    filename = f"wykaz_lub_{local_date_str()}.csv"
+    return StreamingResponse(
+        io.StringIO(content),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f"attachment; filename={filename}"},
+    )
+
