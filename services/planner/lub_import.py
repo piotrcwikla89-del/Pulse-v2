@@ -32,6 +32,10 @@ class LubImportReport:
     jobs_updated: int = 0
     drafts_updated: int = 0
     unmatched_plans: int = 0
+    warehouse_lub_filled: int = 0
+    warehouse_artwork_filled: int = 0
+    warehouse_conflicts: int = 0
+    warehouse_ambiguous: int = 0
     errors: list[str] = field(default_factory=list)
 
     def as_text(self) -> str:
@@ -48,6 +52,10 @@ class LubImportReport:
             parts.append(f"bez LUB w planach={self.unmatched_plans}")
         if self.skipped:
             parts.append(f"pominięte={self.skipped}")
+        parts.append(
+            f"magazyn LUB+{self.warehouse_lub_filled}/artwork+{self.warehouse_artwork_filled}"
+            f"/konflikty {self.warehouse_conflicts}"
+        )
         return " · ".join(parts)
 
 
@@ -283,6 +291,16 @@ def import_lub_wykaz_bytes(
         report.jobs_updated = link_stats["jobs_updated"]
         report.drafts_updated = link_stats["drafts_updated"]
         report.unmatched_plans = link_stats["unmatched_plans"]
+        try:
+            from services.magazyn_lub import link_warehouse_lub
+
+            wh = link_warehouse_lub(cur)
+            report.warehouse_lub_filled = wh["lub_filled"]
+            report.warehouse_artwork_filled = wh["artwork_filled"]
+            report.warehouse_conflicts = wh["conflicts_count"]
+            report.warehouse_ambiguous = wh["ambiguous_count"]
+        except Exception:  # noqa: BLE001 - brak magazynu nie blokuje importu wykazu
+            pass
 
     return report
 

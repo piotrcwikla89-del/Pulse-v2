@@ -51,7 +51,13 @@ def magazyn(
 ):
     cur = conn.cursor()
     cur.execute("SELECT * FROM farby")
-    dane = cur.fetchall()
+    dane = [dict(r) for r in cur.fetchall()]
+    try:
+        from services.magazyn_lub import enrich_farby_lub
+
+        enrich_farby_lub(cur, dane)
+    except Exception:  # noqa: BLE001 - brak wykazu nie blokuje magazynu
+        pass
 
     farby, licznik_przeterminowane, licznik_uwaga, licznik_zutylizowane = filtruj_farby(
         dane, search_field, search_value, filtr_alert, status
@@ -108,6 +114,32 @@ def magazyn(
         "can_edit": user["role"] in FARBY_ROLES,
         "needs_edit_password": user["role"] == "operator_mieszalni",
     })
+
+
+@router.post("/magazyn/przelicz-lub")
+def magazyn_przelicz_lub(request: Request, user=Depends(require_auth), conn=Depends(get_db)):
+    """Przelicz powiązanie magazynu z wykazem LUB (tylko puste pola)."""
+    if user["role"] not in ("admin", "manager"):
+        return forbidden_response(request, "/magazyn")
+    from urllib.parse import quote
+
+    from services.magazyn_lub import link_warehouse_lub, lub_link_summary
+
+    cur = conn.cursor()
+    try:
+        stats = link_warehouse_lub(cur)
+        conn.commit()
+    except Exception as exc:  # noqa: BLE001
+        conn.rollback()
+        return RedirectResponse(f"/magazyn?error={quote(str(exc)[:200])}", status_code=303)
+    msg = lub_link_summary(stats)
+    if stats["conflicts"]:
+        sample = "; ".join(
+            f"{c['pantone']} (półka {c['polka'] or '—'}): magazyn {','.join(c['lub_magazyn'])} vs wykaz {','.join(c['lub_wykaz'])}"
+            for c in stats["conflicts"][:5]
+        )
+        msg += f". Konflikty: {sample}"
+    return RedirectResponse(f"/magazyn?success={quote(msg)}", status_code=303)
 
 
 @router.post("/farba/{farba_id}/przypisz-lub")
@@ -401,7 +433,13 @@ def pobierz_wszystkie(
         return forbidden_response(request, "/magazyn")
     cur = conn.cursor()
     cur.execute("SELECT * FROM farby")
-    dane = cur.fetchall()
+    dane = [dict(r) for r in cur.fetchall()]
+    try:
+        from services.magazyn_lub import enrich_farby_lub
+
+        enrich_farby_lub(cur, dane)
+    except Exception:  # noqa: BLE001 - brak wykazu nie blokuje magazynu
+        pass
     liczba = 0
     for f in dane:
         alert = alert_daty(f["data_produkcji"])
@@ -410,7 +448,7 @@ def pobierz_wszystkie(
         if status and f["status"] != status:
             continue
         if search_value:
-            if search_field == "lub" and search_value.lower() not in (f["lub"] or "").lower():
+            if search_field == "lub" and search_value.lower() not in (f.get("_lub_search") or f["lub"] or "").lower():
                 continue
             elif search_field == "pantone" and search_value.lower() not in f["pantone"].lower():
                 continue

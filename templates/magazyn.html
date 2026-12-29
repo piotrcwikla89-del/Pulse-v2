@@ -65,7 +65,8 @@
         <a href="/historia" class="btn btn-outline-dark btn-sm"><i class="fas fa-history"></i> Historia</a>
         <a href="/magazyn/export" class="btn btn-success btn-sm"><i class="fas fa-file-csv"></i> Eksport magazynu CSV</a>
         <a href="/export" class="btn btn-outline-success btn-sm"><i class="fas fa-file-csv"></i> Eksport historii CSV</a>
-        {% if user.role in ['admin', 'manager'] %}<a href="/magazyn/audit-korekt" class="btn btn-outline-dark btn-sm"><i class="fas fa-clipboard-list"></i> Audit korekt</a>{% endif %}
+        {% if user.role in ['admin', 'manager'] %}<a href="/magazyn/audit-korekt" class="btn btn-outline-dark btn-sm"><i class="fas fa-clipboard-list"></i> Audit korekt</a>
+        <form method="post" action="/magazyn/przelicz-lub" class="d-inline"><button class="btn btn-outline-primary btn-sm" title="Uzupełnij puste LUB/artwork z wykazu LUB"><i class="fas fa-link"></i> Przelicz powiązania LUB</button></form>{% endif %}
     </div>
 
     <div class="stock-panel">
@@ -170,7 +171,7 @@
                 <tr data-id="{{ f.id }}" class="stock-main-row {% if f.status == 'zutylizowana' %}utylizowana-row{% elif f.alert == 'przeterminowana' %}table-danger{% elif f.alert == 'uwaga' %}table-warning{% endif %}">
                     <td class="cell-shelf">{{ f.polka }}</td>
                     <td class="cell-name">{{ f.pantone }}</td>
-                    <td>{{ f.lub }}{% if f.extra_lubs %}<br>{% for el in f.extra_lubs %}<span class="badge bg-info text-dark">{{ el }}</span> {% endfor %}{% endif %}</td>
+                    <td>{{ f.lub or (f.lub_family|join(', ') if f.lub_family else '') }}{% if f.lub_from_wykaz %} <span class="badge bg-light text-dark border" title="Rodzina z wykazu LUB po artworku">wykaz</span>{% endif %}{% if f.lub_conflict %} <span class="badge bg-warning text-dark" title="LUB pozycji sprzeczny z wykazem dla jej artworku">konflikt LUB</span>{% endif %}{% if f.lub_family_artworks and f.lub_family_artworks|length > 1 %}<br><span class="small text-muted">rodzina: {{ f.lub_family_artworks|length }} artworków</span>{% endif %}{% if f.extra_lubs %}<br>{% for el in f.extra_lubs %}<span class="badge bg-info text-dark">{{ el }}</span> {% endfor %}{% endif %}</td>
                     <td>{{ f.artwork or '—' }}</td>
                     <td class="cell-num waga-cell">{{ f.waga }}</td>
                     <td class="data-cell">{% if f.data_produkcji in ['0', 0, None, ''] %}—{% else %}{{ f.data_produkcji }}{% endif %}</td>
@@ -521,6 +522,22 @@
             html += `<p class="stock-trace-empty">Brak planów dopasowanych po artworku, LUB albo przypisaniu.</p>`;
         }
         html += `</section></div>`;
+
+        const lubFam = data.lub_family || {};
+        html += `<section class="stock-trace-card mt-3"><h6>Rodzina kolorystyczna LUB</h6>`;
+        if ((lubFam.lub || []).length) {
+            html += `<div class="stock-trace-meta mb-2">${lubFam.lub.map(l => `<span class="stock-trace-chip">${escapeHtml(l)}</span>`).join('')}${lubFam.from_wykaz ? '<span class="badge bg-light text-dark border">z wykazu po artworku</span>' : ''}${lubFam.conflict ? '<span class="badge bg-warning text-dark">konflikt: magazyn ' + escapeHtml((lubFam.lub_magazyn || []).join(', ')) + ' vs wykaz ' + escapeHtml((lubFam.lub_wykaz || []).join(', ')) + '</span>' : ''}</div>`;
+            html += `<div class="small mb-2">Artworki rodziny (${(lubFam.artworks || []).length}): ${(lubFam.artworks || []).map(a => `<span class="stock-trace-chip">${escapeHtml(a)}</span>`).join('') || '—'}${lubFam.ambiguous ? ' <span class="text-muted">— rodzina ma wiele artworków, artwork pozycji nie jest zgadywany.</span>' : ''}</div>`;
+            if ((lubFam.others_on_stock || []).length) {
+                html += `<div class="table-responsive"><table class="comp-table"><thead><tr><th>Półka</th><th>Farba tej rodziny na stanie</th><th>Artwork</th><th>Waga</th><th>Status</th></tr></thead><tbody>${lubFam.others_on_stock.map(o => `<tr><td><strong>${escapeHtml(o.polka || '—')}</strong></td><td>${escapeHtml(o.pantone)}</td><td>${escapeHtml(o.artwork || '—')}</td><td>${escapeHtml(o.waga)} kg</td><td>${escapeHtml(o.status === 'w_uzyciu' ? 'w użyciu' : 'dostępna')}</td></tr>`).join('')}</tbody></table></div>`;
+                if (lubFam.others_total > lubFam.others_on_stock.length) html += `<div class="small text-muted mt-2">…i jeszcze ${escapeHtml(lubFam.others_total - lubFam.others_on_stock.length)} pozycji rodziny na stanie.</div>`;
+            } else {
+                html += `<p class="stock-trace-empty">Brak innych pozycji tej rodziny na stanie.</p>`;
+            }
+        } else {
+            html += `<p class="stock-trace-empty">Pozycja nie ma LUB ani artworku z wykazu LUB.</p>`;
+        }
+        html += `</section>`;
 
         const subs = data.substitutes || {};
         html += `<section class="stock-trace-card mt-3"><h6>Potencjalne zamienniki (${subs.total || 0})</h6>`;
