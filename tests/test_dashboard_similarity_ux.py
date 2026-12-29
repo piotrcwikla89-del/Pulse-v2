@@ -86,7 +86,7 @@ def test_dashboard_template_renders_similarity_section():
         "report_date": "2026-12-29",
         "dostepna": 4,
         "w_uzyciu": 1,
-        "zutylizowana": 1,
+        "zutylizowana": 1, "live_total": 5,
         "masa_kg": 15.5,
         "sredni_wiek": 10,
         "najstarsza": 30,
@@ -99,7 +99,7 @@ def test_dashboard_template_renders_similarity_section():
         "przyczyny_30d": [],
     }
     charts = {
-        "status": [4, 1, 1],
+        "status": [4, 1],
         "activity": {"labels": [], "wydania": [], "zwroty": [], "utyl": []},
         "shelves": {"labels": [], "fill": [], "used": [], "max": []},
         "scrap": {"labels": [], "counts": [], "masa": []},

@@ -156,13 +156,13 @@ def test_recipe_composition_with_diff_and_name_fallbacks():
 def _dashboard_html(similarity):
     stats = {
         "report_date": "2026-12-29", "dostepna": 4, "w_uzyciu": 1,
-        "zutylizowana": 1, "masa_kg": 15.5, "sredni_wiek": 10,
+        "zutylizowana": 1, "live_total": 5, "masa_kg": 15.5, "sredni_wiek": 10,
         "najstarsza": 30, "najstarsza_nazwa": "CG10", "przeterminowane": 0,
         "blisko_terminu": 0, "srednie_zapelnienie": 50, "wolne_miejsca": 10,
         "polki": [], "przyczyny_30d": [],
     }
     charts = {
-        "status": [4, 1, 1],
+        "status": [4, 1],
         "activity": {"labels": [], "wydania": [], "zwroty": [], "utyl": []},
         "shelves": {"labels": [], "fill": [], "used": [], "max": []},
         "scrap": {"labels": [], "counts": [], "masa": []},
