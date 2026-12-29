@@ -514,9 +514,23 @@ def substitutes_for_farba(cur, farba_id: int, *, limit: int = 10) -> dict[str, A
     }
 
 
-def similarity_dashboard(cur, *, top_groups: int = 5) -> dict[str, Any]:
-    """Podsumowanie podobieństw dla dashboardu magazynu — tylko cache grup."""
+def similarity_dashboard(
+    cur, *, top_groups: int = 5, group_limit: int = 500, disposed_limit: int = 300
+) -> dict[str, Any]:
+    """Dane sekcji podobieństw dashboardu magazynu — tylko cache grup.
+
+    Zwraca KPI, listę grup (z recepturami, pozycjami na stanie i
+    zutylizowanymi, półkami, konsolidacją i maks. odchyleniem składnika)
+    oraz listę pozycji zutylizowanych, które mają zamiennik na stanie.
+    Zapytania są wsadowe (grupy, członkowie, pozycje — po jednym), a
+    payload do filtracji po stronie klienta jest ograniczony limitem grup
+    o największej masie na stanie / z zamiennikiem dla zutylizowanych.
+    Podobieństw nie liczy — czyta wyłącznie cache recipe_similarity_*.
+    """
     ensure_recipe_tables(cur)
+    group_limit = max(10, min(1000, int(group_limit or 500)))
+    disposed_limit = max(10, min(1000, int(disposed_limit or 300)))
+
     counts: dict[str, dict[str, Any]] = {}
     for name in LAYERS:
         cur.execute(
@@ -538,67 +552,311 @@ def similarity_dashboard(cur, *, top_groups: int = 5) -> dict[str, Any]:
     cur.execute("SELECT value FROM recipe_settings WHERE key=?", ("similarity_computed_at",))
     row = cur.fetchone()
     computed_at = row_get(row, "value") if row else None
+    has_cache = any(c["groups"] for c in counts.values())
+    empty_kpi = {
+        "groups_with_stock": 0,
+        "identical_kg": 0.0,
+        "identical_buckets": 0,
+        "consolidation_kg": 0.0,
+        "disposed_with_substitute": 0,
+        "disposed_with_substitute_kg": 0.0,
+        "disposed_total": 0,
+        "disposed_total_kg": 0.0,
+    }
+    if not has_cache:
+        return {
+            "counts": counts,
+            "layer_labels": LAYER_LABELS,
+            "layer_short_labels": LAYER_SHORT_LABELS,
+            "computed_at": computed_at,
+            "has_cache": False,
+            "top_identical": [],
+            "consolidation_kg": 0.0,
+            "kpi": empty_kpi,
+            "groups": [],
+            "disposed": [],
+            "payload": {"groups_total": 0, "groups_shown": 0, "disposed_total": 0, "disposed_shown": 0},
+        }
 
-    # Najważniejsze grupy identycznych składów z zapasem: półki i potencjał
-    # konsolidacji (masa poza największym wiadrem grupy).
+    # Grupy wszystkich warstw; ten sam zestaw receptur występuje w warstwach
+    # zagnieżdżonych — zostawiamy najsilniejszą warstwę dla danego zestawu.
     cur.execute(
         """
-        SELECT id, member_count, warehouse_kg, warehouse_buckets
+        SELECT id, layer, min_score, member_count, warehouse_kg, warehouse_buckets
         FROM recipe_similarity_groups
-        WHERE layer = 'identical' AND warehouse_buckets > 1
-        ORDER BY warehouse_kg DESC, id ASC LIMIT ?
-        """,
-        (max(1, min(20, int(top_groups or 5))),),
+        """
     )
-    top = []
-    for grow in rows_dict(cur.fetchall()):
-        cur.execute(
-            """
-            SELECT m.recipe_id, m.source_name
-            FROM recipe_similarity_members m WHERE m.group_id = ?
-            ORDER BY m.is_reference DESC, m.source_name, m.recipe_id
-            """,
-            (grow["id"],),
-        )
-        members = rows_dict(cur.fetchall())
-        recipe_ids = [int(m["recipe_id"]) for m in members]
-        shelves: list[str] = []
-        consolidation_kg = 0.0
-        if recipe_ids:
-            marks = ",".join("?" for _ in recipe_ids)
+    group_rows = rows_dict(cur.fetchall())
+    cur.execute(
+        """
+        SELECT group_id, recipe_id, source_name, is_reference, diffs_json
+        FROM recipe_similarity_members
+        ORDER BY group_id, is_reference DESC, source_name, recipe_id
+        """
+    )
+    members_by_group: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    all_recipe_ids: set[int] = set()
+    for m in rows_dict(cur.fetchall()):
+        members_by_group[int(m["group_id"])].append(m)
+        all_recipe_ids.add(int(m["recipe_id"]))
+
+    deduped: dict[frozenset, dict[str, Any]] = {}
+    for grow in group_rows:
+        members = members_by_group.get(int(grow["id"]), [])
+        if len(members) < 2:
+            continue
+        key = frozenset(int(m["recipe_id"]) for m in members)
+        current = deduped.get(key)
+        if current is None or _LAYER_RANK[grow["layer"]] > _LAYER_RANK[current["layer"]]:
+            deduped[key] = {**grow, "members": members}
+
+    # Pozycje magazynowe powiązane z recepturami grup — jedno zapytanie.
+    items_by_recipe: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    if all_recipe_ids:
+        marks = ",".join("?" for _ in all_recipe_ids)
+        try:
             cur.execute(
                 f"""
-                SELECT f.polka, f.waga
+                SELECT l.recipe_id, f.id AS farba_id, f.pantone, f.artwork, f.polka,
+                       f.waga, f.status
                 FROM recipe_warehouse_links l
                 JOIN farby f ON f.id = l.farba_id
                 WHERE l.status = 'active' AND l.recipe_id IN ({marks})
-                  AND f.status IN ('dostepna', 'w_uzyciu') AND f.waga > 0
                 """,
-                tuple(recipe_ids),
+                tuple(sorted(all_recipe_ids)),
             )
-            stock = rows_dict(cur.fetchall())
-            shelves = sorted({(s.get("polka") or "—") for s in stock})
-            weights = sorted((float(s.get("waga") or 0) for s in stock), reverse=True)
-            if len(weights) > 1:
-                consolidation_kg = round(sum(weights[1:]), 3)
-        top.append(
+            seen: set[tuple[int, int]] = set()
+            for item in rows_dict(cur.fetchall()):
+                pair = (int(item["recipe_id"]), int(item["farba_id"]))
+                if pair in seen:
+                    continue
+                seen.add(pair)
+                items_by_recipe[pair[0]].append(item)
+        except Exception:
+            items_by_recipe = defaultdict(list)
+
+    def _item_view(item: dict[str, Any], recipe_name: str) -> dict[str, Any]:
+        return {
+            "farba_id": int(item["farba_id"]),
+            "pantone": item.get("pantone") or "",
+            "artwork": item.get("artwork") or "",
+            "polka": item.get("polka") or "",
+            "waga": round(float(item.get("waga") or 0), 3),
+            "status": item.get("status") or "",
+            "recipe_id": int(item["recipe_id"]),
+            "recipe_name": recipe_name,
+        }
+
+    groups: list[dict[str, Any]] = []
+    for grow in deduped.values():
+        members_out = []
+        stock_items: list[dict[str, Any]] = []
+        disposed_items: list[dict[str, Any]] = []
+        max_deviation = {"pp": 0.0, "ingredient": ""}
+        for m in grow["members"]:
+            rid = int(m["recipe_id"])
+            try:
+                diffs = json.loads(m.get("diffs_json") or "[]")
+            except (TypeError, ValueError):
+                diffs = []
+            for d in diffs:
+                if abs(float(d.get("diff") or 0)) > max_deviation["pp"]:
+                    max_deviation = {
+                        "pp": round(abs(float(d["diff"])), 3),
+                        "ingredient": d.get("name") or d.get("code") or "",
+                    }
+            m_stock = [
+                _item_view(i, m["source_name"])
+                for i in items_by_recipe.get(rid, [])
+                if i.get("status") in ("dostepna", "w_uzyciu") and float(i.get("waga") or 0) > 0
+            ]
+            m_disposed = [
+                _item_view(i, m["source_name"])
+                for i in items_by_recipe.get(rid, [])
+                if i.get("status") == "zutylizowana"
+            ]
+            stock_items.extend(m_stock)
+            disposed_items.extend(m_disposed)
+            members_out.append(
+                {
+                    "recipe_id": rid,
+                    "name": m["source_name"],
+                    "is_reference": bool(m["is_reference"]),
+                    "kg": round(sum(i["waga"] for i in m_stock), 3),
+                    "buckets": len(m_stock),
+                    "disposed_kg": round(sum(i["waga"] for i in m_disposed), 3),
+                    "disposed_buckets": len(m_disposed),
+                }
+            )
+        # Pozycja powiązana z kilkoma recepturami grupy liczy się raz.
+        stock_items = list({i["farba_id"]: i for i in stock_items}.values())
+        disposed_items = list({i["farba_id"]: i for i in disposed_items}.values())
+        stock_kg = round(sum(i["waga"] for i in stock_items), 3)
+        disposed_kg = round(sum(i["waga"] for i in disposed_items), 3)
+        weights = sorted((i["waga"] for i in stock_items), reverse=True)
+        consolidation_kg = round(sum(weights[1:]), 3) if len(weights) > 1 else 0.0
+        search_parts = [m["name"] for m in members_out]
+        search_parts += [
+            f"{i['pantone']} {i['artwork']} {i['polka']}" for i in stock_items + disposed_items
+        ]
+        groups.append(
             {
                 "id": int(grow["id"]),
-                "members": [m["source_name"] for m in members],
-                "size": int(grow["member_count"]),
-                "kg": round(float(grow["warehouse_kg"] or 0), 3),
-                "buckets": int(grow["warehouse_buckets"] or 0),
-                "shelves": shelves,
+                "layer": grow["layer"],
+                "layer_label": LAYER_SHORT_LABELS[grow["layer"]],
+                "min_score": round(float(grow["min_score"]), 2),
+                "size": len(members_out),
+                "members": members_out,
+                "kg": stock_kg,
+                "buckets": len(stock_items),
+                "in_use_buckets": sum(1 for i in stock_items if i["status"] == "w_uzyciu"),
+                "in_use_kg": round(
+                    sum(i["waga"] for i in stock_items if i["status"] == "w_uzyciu"), 3
+                ),
+                "disposed_kg": disposed_kg,
+                "disposed_buckets": len(disposed_items),
+                "shelves": sorted({i["polka"] or "—" for i in stock_items}),
+                "disposed_shelves": sorted({i["polka"] or "—" for i in disposed_items}),
                 "consolidation_kg": consolidation_kg,
+                "max_deviation": max_deviation,
+                "has_stock": bool(stock_items),
+                "has_disposed_substitute": bool(stock_items and disposed_items),
+                "search": " ".join(search_parts).lower(),
+                "_stock_items": stock_items,
+                "_disposed_items": disposed_items,
             }
         )
+
+    # Zutylizowane z zamiennikiem na stanie: najlepszy zamiennik per pozycja.
+    thresholds = get_layer_thresholds(cur)
+    disposed_candidates: dict[int, dict[str, Any]] = {}
+    involved_recipes: set[int] = set()
+    for group in groups:
+        if not group["has_disposed_substitute"]:
+            continue
+        for disp in group["_disposed_items"]:
+            for stock in group["_stock_items"]:
+                if stock["farba_id"] == disp["farba_id"]:
+                    continue
+                involved_recipes.add(disp["recipe_id"])
+                involved_recipes.add(stock["recipe_id"])
+    compositions = _compositions_for_recipes(cur, sorted(involved_recipes))
+    for group in groups:
+        if not group["has_disposed_substitute"]:
+            continue
+        for disp in group["_disposed_items"]:
+            for stock in group["_stock_items"]:
+                if stock["farba_id"] == disp["farba_id"]:
+                    continue
+                if stock["recipe_id"] == disp["recipe_id"]:
+                    score, layer = 100.0, "identical"
+                else:
+                    score, layer = pair_layer(
+                        compositions.get(disp["recipe_id"], {}),
+                        compositions.get(stock["recipe_id"], {}),
+                        thresholds,
+                    )
+                    if layer is None:
+                        continue
+                candidate = {
+                    **disp,
+                    "layer": layer,
+                    "layer_label": LAYER_SHORT_LABELS[layer],
+                    "score": round(float(score), 2),
+                    "substitute": stock,
+                    "group_id": group["id"],
+                    "search": (
+                        f"{disp['pantone']} {disp['artwork']} {disp['polka']} "
+                        f"{disp['recipe_name']} {stock['pantone']} {stock['artwork']} "
+                        f"{stock['polka']} {stock['recipe_name']}"
+                    ).lower(),
+                }
+                current = disposed_candidates.get(disp["farba_id"])
+                rank = (_LAYER_RANK[layer], score, stock["waga"])
+                if current is None or rank > current["_rank"]:
+                    candidate["_rank"] = rank
+                    disposed_candidates[disp["farba_id"]] = candidate
+    disposed = sorted(
+        disposed_candidates.values(),
+        key=lambda d: (-_LAYER_RANK[d["layer"]], -d["score"], -d["waga"], d["farba_id"]),
+    )
+    for entry in disposed:
+        entry.pop("_rank", None)
+
+    # KPI liczone na pełnym zbiorze, przed ograniczeniem payloadu.
+    identical_groups = [g for g in groups if g["layer"] == "identical"]
+    try:
+        cur.execute(
+            "SELECT COUNT(*) AS n, COALESCE(SUM(waga), 0) AS kg FROM farby "
+            "WHERE status = 'zutylizowana'"
+        )
+        drow = cur.fetchone()
+        disposed_total = int(row_get(drow, "n") or 0)
+        disposed_total_kg = round(float(row_get(drow, "kg") or 0), 3)
+    except Exception:
+        disposed_total, disposed_total_kg = 0, 0.0
+    kpi = {
+        "groups_with_stock": sum(1 for g in groups if g["has_stock"]),
+        "identical_kg": round(sum(g["kg"] for g in identical_groups), 3),
+        "identical_buckets": sum(g["buckets"] for g in identical_groups),
+        "consolidation_kg": round(sum(g["consolidation_kg"] for g in identical_groups), 3),
+        "disposed_with_substitute": len(disposed),
+        "disposed_with_substitute_kg": round(sum(d["waga"] for d in disposed), 3),
+        "disposed_total": disposed_total,
+        "disposed_total_kg": disposed_total_kg,
+    }
+
+    # Payload: najpierw grupy z zapasem / zamiennikiem dla zutylizowanych,
+    # potem największa masa; reszta tylko jako liczba w payload.
+    groups_total = len(groups)
+    groups.sort(
+        key=lambda g: (
+            not g["has_stock"],
+            not g["has_disposed_substitute"],
+            -g["kg"],
+            -g["disposed_kg"],
+            -g["min_score"],
+            g["id"],
+        )
+    )
+    shown_groups = groups[:group_limit]
+    for group in shown_groups:
+        group.pop("_stock_items", None)
+        group.pop("_disposed_items", None)
+
+    # Zgodność wsteczna: top grup identycznych na kilku półkach.
+    top_identical = [
+        {
+            "id": g["id"],
+            "members": [m["name"] for m in g["members"]],
+            "size": g["size"],
+            "kg": g["kg"],
+            "buckets": g["buckets"],
+            "shelves": g["shelves"],
+            "consolidation_kg": g["consolidation_kg"],
+        }
+        for g in sorted(
+            (g for g in identical_groups if g["buckets"] > 1),
+            key=lambda g: (-g["kg"], g["id"]),
+        )[: max(1, min(20, int(top_groups or 5)))]
+    ]
     return {
         "counts": counts,
         "layer_labels": LAYER_LABELS,
+        "layer_short_labels": LAYER_SHORT_LABELS,
         "computed_at": computed_at,
-        "has_cache": any(c["groups"] for c in counts.values()),
-        "top_identical": top,
-        "consolidation_kg": round(sum(g["consolidation_kg"] for g in top), 3),
+        "has_cache": True,
+        "top_identical": top_identical,
+        "consolidation_kg": round(sum(g["consolidation_kg"] for g in top_identical), 3),
+        "kpi": kpi,
+        "groups": shown_groups,
+        "disposed": disposed[:disposed_limit],
+        "payload": {
+            "groups_total": groups_total,
+            "groups_shown": len(shown_groups),
+            "disposed_total": len(disposed),
+            "disposed_shown": min(len(disposed), disposed_limit),
+        },
     }
 
 
