@@ -43,7 +43,7 @@ def test_bulk_approve_several_pairs_at_once():
     r1 = _recipe_id(cur, "p279 1111111")
     r2 = _recipe_id(cur, "p8143 1277660")
     result = bulk_decide(cur, pairs=[(f1, r1), (f2, r2)], action="approve", actor="admin")
-    assert result == {"saved": 2, "skipped": 0, "reasons": []}
+    assert result["saved"] == 2 and result["skipped"] == 0 and result["reasons"] == []
     queue_ids = {p["id"] for p in uncertain_queue(cur)}
     assert f1 not in queue_ids and f2 not in queue_ids and f3 in queue_ids
     # Decyzje zbiorcze to aliasy — przeliczenie ich nie nadpisuje.
@@ -103,10 +103,11 @@ def test_physical_mark_unmark_and_counts():
     result = bulk_decide(cur, pairs=[(f1, r1), (f2, 0)], action="physical", actor="admin")
     assert result["saved"] == 2
     assert match_counts(cur)["physical"] == 2
-    # Oznaczone pozycje nie giną z kolejki, ale są oznaczone.
-    queue = {p["id"]: p for p in uncertain_queue(cur)}
-    assert queue[f1]["physical_check"] is not None
-    assert queue[f1]["physical_check"]["recipe_id"] == r1
+    # Oznaczone pozycje znikają z głównej kolejki — są tylko na liście weryfikacji.
+    queue_ids = {p["id"] for p in uncertain_queue(cur)}
+    assert f1 not in queue_ids and f2 not in queue_ids
+    marked = {p["id"]: p for p in physical_queue(cur)}
+    assert marked[f1]["marked_recipe_id"] == r1
     # Ponowne oznaczenie nie dubluje.
     mark_physical(cur, farba_id=f1, recipe_id=r1, actor="admin")
     assert match_counts(cur)["physical"] == 2
