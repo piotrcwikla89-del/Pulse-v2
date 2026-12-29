@@ -82,12 +82,17 @@ def build_magazyn_dashboard(cur) -> dict[str, Any]:
 
     for f in farby:
         status = str(_row_get(f, "status", 4, "") or "")
-        counts[status] = counts.get(status, 0) + 1
         waga = float(_row_get(f, "waga", 3, 0) or 0)
         name = str(_row_get(f, "pantone", 1, "") or "")
         polka = str(_row_get(f, "polka", 2, "") or "")
         data_p = _row_get(f, "data_produkcji", 5, "")
-        if status in ("dostepna", "w_uzyciu"):
+        # Dashboard pokazuje wyłącznie żywy magazyn: dostępne/w użyciu
+        # z wagą > 0. Zutylizowane liczymy tylko do snapshotu dziennego,
+        # nie do stanu ani kondycji magazynu.
+        if status == "zutylizowana":
+            counts["zutylizowana"] += 1
+        if status in ("dostepna", "w_uzyciu") and waga > 0:
+            counts[status] += 1
             masa_live += waga
             if polka:
                 by_polka[polka] += 1
@@ -182,10 +187,12 @@ def build_magazyn_dashboard(cur) -> dict[str, Any]:
         "najstarsza_nazwa": oldest_name,
         "przeterminowane": expired,
         "blisko_terminu": near,
+        "live_total": counts.get("dostepna", 0) + counts.get("w_uzyciu", 0),
         "alert_przeterminowana": sum(
             1
             for f in farby
-            if str(_row_get(f, "status", 4, "")) != "zutylizowana"
+            if str(_row_get(f, "status", 4, "")) in ("dostepna", "w_uzyciu")
+            and float(_row_get(f, "waga", 3, 0) or 0) > 0
             and alert_daty(_row_get(f, "data_produkcji", 5, "")) == "przeterminowana"
         ),
         "aktywnosc": {

@@ -531,10 +531,11 @@ def magazyn_dashboard_view(request: Request, user=Depends(require_auth), conn=De
     top_farby = [dict(r) for r in cur.fetchall()]
     akt = stats.get("aktywnosc") or {}
     charts = {
+        # Dashboard = tylko żywy magazyn; zutylizowane nie wchodzą
+        # do struktury stanu ani żadnego wykresu dashboardu.
         "status": [
             stats.get("dostepna", 0),
             stats.get("w_uzyciu", 0),
-            stats.get("zutylizowana", 0),
         ],
         "activity": {
             "labels": ["Dziś", "7 dni", "30 dni"],
@@ -548,22 +549,12 @@ def magazyn_dashboard_view(request: Request, user=Depends(require_auth), conn=De
                 (akt.get("zwroty") or {}).get("tydzien", 0),
                 (akt.get("zwroty") or {}).get("dni30", 0),
             ],
-            "utyl": [
-                (akt.get("utylizacje") or {}).get("dzis", 0),
-                (akt.get("utylizacje") or {}).get("tydzien", 0),
-                (akt.get("utylizacje") or {}).get("dni30", 0),
-            ],
         },
         "shelves": {
             "labels": [s.get("polka") for s in (stats.get("polki") or [])],
             "fill": [s.get("fill_pct", 0) for s in (stats.get("polki") or [])],
             "used": [s.get("used", 0) for s in (stats.get("polki") or [])],
             "max": [s.get("max", 0) for s in (stats.get("polki") or [])],
-        },
-        "scrap": {
-            "labels": [p.get("powod") for p in (stats.get("przyczyny_30d") or [])],
-            "counts": [p.get("n", 0) for p in (stats.get("przyczyny_30d") or [])],
-            "masa": [p.get("masa", 0) for p in (stats.get("przyczyny_30d") or [])],
         },
         "history": history,
         "top": {
